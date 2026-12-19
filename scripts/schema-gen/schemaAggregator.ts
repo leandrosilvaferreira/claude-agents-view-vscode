@@ -104,7 +104,8 @@ function newMutableTypeObservation(observation: TypeObservation): MutableTypeObs
  * `new Map(Object.entries(base))` full copy (the old approach, still used for the CLI's
  * committed-file merge) redoes O(bucket size) work on every one of that bucket's future lines,
  * so a bucket that keeps growing (e.g. every `assistant` line) makes the whole run O(lines²)
- * instead of O(lines) — see `aggregateSchema`'s own doc comment below for the full comparison. */
+ * instead of O(lines) — see `aggregateSchema`'s own doc comment below for the full comparison.
+ * Maps, not plain objects, because `key` is transcript text — see fieldWalker.ts `addField`. */
 function foldBucket(section: Map<string, MutableTypeObservation>, key: string, observation: TypeObservation): void {
   const bucket = section.get(key);
   if (bucket === undefined) {
