@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { generateFixtures } from './generateFixtures';
+import { capArrayLengths, generateFixtures } from './generateFixtures';
 import { WalkProgress } from './corpusWalker';
 
 const CORPUS_FILE = 'session.jsonl';
@@ -77,6 +77,16 @@ describe('generateFixtures', () => {
     expect(raw).toMatch(/Sample text \d+/);
   });
 
+  it('caps an array of 100 entries in a sampled line at 20 in the written fixture', async () => {
+    const entries = Array.from({ length: 100 }, (_, index) => `entry ${index}`);
+    writeLines(path.join(corpusRoot, CORPUS_FILE), [JSON.stringify({ type: 'user', message: { content: entries } })]);
+
+    const results = await generateFixtures(corpusRoot, outputDir);
+
+    const [line] = readFixtureLines(results[0].filePath);
+    expect(JSON.parse(line)).toHaveProperty('message.content.length', 20);
+  });
+
   it('writes fewer than 3 lines when the bucket has fewer', async () => {
     writeLines(path.join(corpusRoot, CORPUS_FILE), ['{"type":"summary","summary":"only one line here"}']);
 
@@ -121,5 +131,67 @@ describe('generateFixtures', () => {
     const last = snapshots[snapshots.length - 1];
     expect(last.filesTotal).toBe(1);
     expect(last.filesProcessed).toBe(last.filesTotal);
+  });
+});
+
+// Sibling top-level describe: a pure helper needs none of the scratch-directory setup above, and
+// keeping it out of that describe keeps the latter under this repo's max-lines-per-function limit.
+describe('capArrayLengths', () => {
+  const range = (length: number): number[] => Array.from({ length }, (_, index) => index);
+
+  it('keeps an array of exactly maxItems entries whole', () => {
+    expect(capArrayLengths(range(20), 20)).toEqual(range(20));
+  });
+
+  it('trims an array one entry over maxItems to its first maxItems entries', () => {
+    expect(capArrayLengths(range(21), 20)).toEqual(range(20));
+  });
+
+  it('trims arrays nested in objects, in arrays of arrays and in objects inside arrays', () => {
+    const value = {
+      outer: { list: [1, 2, 3] },
+      matrix: [
+        [1, 2, 3],
+        [4, 5, 6],
+        [7, 8, 9],
+      ],
+      records: [{ tags: ['a', 'b', 'c'] }],
+    };
+
+    expect(capArrayLengths(value, 2)).toEqual({
+      outer: { list: [1, 2] },
+      matrix: [
+        [1, 2],
+        [4, 5],
+      ],
+      records: [{ tags: ['a', 'b'] }],
+    });
+  });
+
+  it('does not mutate its input', () => {
+    const input = { list: range(5), nested: { matrix: [range(5)] } };
+    const snapshot = structuredClone(input);
+
+    capArrayLengths(input, 2);
+
+    expect(input).toEqual(snapshot);
+  });
+
+  it.each([null, 42, 'plain text', true])('returns %j as it is', (value) => {
+    expect(capArrayLengths(value, 20)).toBe(value);
+  });
+
+  it('preserves object key order', () => {
+    const value = { zeta: 1, alpha: range(3), nested: { mid: 1, beta: 2 } };
+
+    expect(JSON.stringify(capArrayLengths(value, 2))).toBe('{"zeta":1,"alpha":[0,1],"nested":{"mid":1,"beta":2}}');
+  });
+
+  // JSON.parse yields `__proto__` as an own key; a plain `result[key] = ...` accumulator would
+  // fire Object.prototype's setter instead and silently drop the entry (same trap redact.ts guards).
+  it('keeps a "__proto__" key as an own property', () => {
+    const value: unknown = JSON.parse('{"__proto__":[1,2,3]}');
+
+    expect(JSON.stringify(capArrayLengths(value, 2))).toBe('{"__proto__":[1,2]}');
   });
 });
