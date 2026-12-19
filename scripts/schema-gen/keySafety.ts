@@ -48,12 +48,14 @@
  *    allowlist instead; see `MCP_META_KNOWN_CHILDREN` and `isUnknownMcpMetaChild`.
  *
  * These checks are not meant to be combined by hand: `hasOpaqueChildren` and `collapsesChildKey`
- * (bottom of this file) are the ONE composition of them, and fieldWalker.ts and redact.ts both
- * call it. The 2.1.353 `call-started` leak came from two sibling code paths drifting apart
- * (`walkValue` knew a guard that `collectFields` did not), and a rule that only the redactor owns
- * would reach the public fixtures while every per-module test stays green — so a new rule is
- * added here, once, and guardParity.test.ts feeds the same lines through both modules to prove
- * they still agree.
+ * (bottom of this file) are the ONE composition of them for a parsed line, and fieldWalker.ts and
+ * redact.ts both call it. (sanitizeBaseline.ts judges flattened field PATHS, which carry no
+ * container, so it composes the name-based checks per segment itself.) The 2.1.353 `call-started`
+ * leak came from two sibling code paths drifting apart (`walkValue` knew a guard that
+ * `collectFields` did not), and a rule that only the redactor owns would reach the public fixtures
+ * while every per-module test stays green — so a new rule is added here, once, and
+ * guardParity.test.ts feeds the same lines through both modules to prove they still agree. That
+ * matrix is example-based: add a case there for every new rule.
  */
 
 /**
