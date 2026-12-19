@@ -61,7 +61,7 @@ describe('diffTranscriptShapes: differences that are not structural', () => {
   it('reports nothing for identical sources', () => {
     const result = drift(BASELINE, BASELINE);
 
-    expect(result).toEqual({ interfacesAdded: [], interfacesRemoved: [], interfaces: [] });
+    expect(result).toEqual({ interfacesAdded: [], interfacesRemoved: [], interfacesModified: [] });
     expect(hasStructuralDrift(result)).toBe(false);
   });
 
@@ -119,14 +119,14 @@ describe('diffTranscriptShapes: structural changes', () => {
   it('reports an added interface', () => {
     const result = drift(BASELINE, [...BASELINE, { name: 'CallStarted', properties: ['name: string;'] }]);
 
-    expect(result).toEqual({ interfacesAdded: ['CallStarted'], interfacesRemoved: [], interfaces: [] });
+    expect(result).toEqual({ interfacesAdded: ['CallStarted'], interfacesRemoved: [], interfacesModified: [] });
     expect(hasStructuralDrift(result)).toBe(true);
   });
 
   it('reports a removed interface', () => {
     const result = drift(BASELINE, [BASELINE[0]]);
 
-    expect(result).toEqual({ interfacesAdded: [], interfacesRemoved: ['UserEntry'], interfaces: [] });
+    expect(result).toEqual({ interfacesAdded: [], interfacesRemoved: ['UserEntry'], interfacesModified: [] });
     expect(hasStructuralDrift(result)).toBe(true);
   });
 
@@ -136,7 +136,7 @@ describe('diffTranscriptShapes: structural changes', () => {
       withUserProperties([...USER_PROPERTIES, "'sessionId'?: string; // present in 2/9 samples"]),
     );
 
-    expect(result.interfaces).toEqual([
+    expect(result.interfacesModified).toEqual([
       {
         name: 'UserEntry',
         added: [{ path: 'sessionId', shape: { optional: true, type: 'string' } }],
@@ -150,7 +150,7 @@ describe('diffTranscriptShapes: structural changes', () => {
   it('reports a removed property', () => {
     const result = drift(BASELINE, withUserProperties(['type: string;']));
 
-    expect(result.interfaces).toEqual([
+    expect(result.interfacesModified).toEqual([
       {
         name: 'UserEntry',
         added: [],
@@ -166,7 +166,7 @@ describe('diffTranscriptShapes: structural changes', () => {
       withUserProperties(['type?: string; // present in 5/9 samples', USER_PROPERTIES[1]]),
     );
 
-    expect(result.interfaces[0].changed).toEqual([
+    expect(result.interfacesModified[0].changed).toEqual([
       { path: 'type', from: { optional: false, type: 'string' }, to: { optional: true, type: 'string' } },
     ]);
   });
@@ -174,7 +174,7 @@ describe('diffTranscriptShapes: structural changes', () => {
   it('reports a type-union change with the shape on both sides', () => {
     const result = drift(BASELINE, withUserProperties([USER_PROPERTIES[0], "'message.content': object;"]));
 
-    expect(result.interfaces[0].changed).toEqual([
+    expect(result.interfacesModified[0].changed).toEqual([
       {
         path: 'message.content',
         from: { optional: false, type: 'object | string' },
@@ -247,7 +247,11 @@ describe('isSafeGitRef', () => {
     expect(isSafeGitRef(ref)).toBe(true);
   });
 
-  it.each(['--upload-pack=x', '-x', 'a b', 'a;b', 'HEAD:other/file', 'main\n', ''])('rejects %j', (ref) => {
-    expect(isSafeGitRef(ref)).toBe(false);
-  });
+  // `a..b` is a range, not a ref name: `git show 'a..b:path'` exits 0 with empty output.
+  it.each(['--upload-pack=x', '-x', 'a b', 'a;b', 'HEAD:other/file', 'main\n', 'a..b', 'HEAD~2..HEAD', ''])(
+    'rejects %j',
+    (ref) => {
+      expect(isSafeGitRef(ref)).toBe(false);
+    },
+  );
 });

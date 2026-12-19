@@ -42,7 +42,7 @@ export interface DriftResult {
   readonly interfacesAdded: readonly string[];
   readonly interfacesRemoved: readonly string[];
   /** Interfaces present on both sides that differ in at least one property. */
-  readonly interfaces: readonly InterfaceDrift[];
+  readonly interfacesModified: readonly InterfaceDrift[];
 }
 
 type InterfaceShape = ReadonlyMap<string, PropertyShape>;
@@ -71,9 +71,11 @@ const DECLARATION = new RegExp(
   'gm',
 );
 
-/** Reports whether `ref` is safe to hand to `git show <ref>:<path>`. */
+/** Reports whether `ref` is a single branch, tag or commit name that is safe to hand to `git show <ref>:<path>`. */
 export function isSafeGitRef(ref: string): boolean {
-  return SAFE_GIT_REF.test(ref);
+  // `..` is git's range syntax and never part of a ref name; `git show 'a..b:path'` exits 0 with empty output, which
+  // would read as every interface being added.
+  return SAFE_GIT_REF.test(ref) && !ref.includes('..');
 }
 
 /** shortcut: a backslash escape decodes to its bare character (`\n` becomes `n`). The same function reads both
@@ -119,7 +121,7 @@ function diffInterface(name: string, before: InterfaceShape, after: InterfaceSha
 export function diffTranscriptShapes(oldSource: string, newSource: string): DriftResult {
   const before = parseShapes(oldSource);
   const after = parseShapes(newSource);
-  const interfaces: InterfaceDrift[] = [];
+  const interfacesModified: InterfaceDrift[] = [];
   for (const [name, properties] of after) {
     const previous = before.get(name);
     if (previous === undefined) {
@@ -127,18 +129,20 @@ export function diffTranscriptShapes(oldSource: string, newSource: string): Drif
     }
     const drift = diffInterface(name, previous, properties);
     if (drift.added.length + drift.removed.length + drift.changed.length > 0) {
-      interfaces.push(drift);
+      interfacesModified.push(drift);
     }
   }
   return {
     interfacesAdded: [...after.keys()].filter((name) => !before.has(name)),
     interfacesRemoved: [...before.keys()].filter((name) => !after.has(name)),
-    interfaces,
+    interfacesModified,
   };
 }
 
 export function hasStructuralDrift(result: DriftResult): boolean {
-  return result.interfacesAdded.length > 0 || result.interfacesRemoved.length > 0 || result.interfaces.length > 0;
+  return (
+    result.interfacesAdded.length > 0 || result.interfacesRemoved.length > 0 || result.interfacesModified.length > 0
+  );
 }
 
 function describeShape(shape: PropertyShape): string {
@@ -160,10 +164,10 @@ function formatInterfaceDrift(drift: InterfaceDrift): string[] {
  * interfaces only: an added or removed interface is listed by name, its properties are in the file itself. */
 export function formatDriftReport(result: DriftResult): string {
   const countProperties = (pick: (drift: InterfaceDrift) => readonly unknown[]): number =>
-    result.interfaces.reduce((sum, drift) => sum + pick(drift).length, 0);
+    result.interfacesModified.reduce((sum, drift) => sum + pick(drift).length, 0);
   const lines = [
     `Structural drift: ${hasStructuralDrift(result) ? 'DETECTED' : 'NONE'}`,
-    `Interfaces: ${result.interfacesAdded.length} added, ${result.interfacesRemoved.length} removed, ${result.interfaces.length} modified`,
+    `Interfaces: ${result.interfacesAdded.length} added, ${result.interfacesRemoved.length} removed, ${result.interfacesModified.length} modified`,
     `Properties in modified interfaces: ${countProperties((drift) => drift.added)} added, ` +
       `${countProperties((drift) => drift.removed)} removed, ${countProperties((drift) => drift.changed)} changed`,
   ];
@@ -173,7 +177,7 @@ export function formatDriftReport(result: DriftResult): string {
   if (result.interfacesRemoved.length > 0) {
     lines.push('', 'Interfaces removed:', ...result.interfacesRemoved.map((name) => `  - ${name}`));
   }
-  for (const drift of result.interfaces) {
+  for (const drift of result.interfacesModified) {
     lines.push('', ...formatInterfaceDrift(drift));
   }
   return lines.join('\n');
@@ -183,7 +187,7 @@ function readBaseSource(ref: string): string {
   if (!isSafeGitRef(ref)) {
     throw new Error(
       `Invalid --base ${JSON.stringify(ref)}: expected a branch, tag or commit name ` +
-        '(letters, digits and . _ / @ ^ ~ -, not starting with a dash).',
+        '(letters, digits and . _ / @ ^ ~ -, not starting with a dash, no `..` range).',
     );
   }
   // argv goes straight to git with no shell in between.

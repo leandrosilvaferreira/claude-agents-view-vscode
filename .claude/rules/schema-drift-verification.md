@@ -74,7 +74,10 @@ JSONL format — a deliberate Tolerant Reader (see
    generator rewrites on every run — the `Generated:` stamp, the CLI-versions list, the
    `Observed N time(s)` doc line and the `// present in N/M samples` comments — so it reports
    only interfaces or field paths added or removed and optionality or type unions changed.
-   Dev-time only, never CI. Exit 0 = no structural drift: only then update
+   Run it BEFORE committing the regenerated file: once that file is committed, `HEAD` equals
+   the working tree and the result is always `NONE` (a false green), so afterwards pass
+   `--base <a ref from before the regeneration commit>`, e.g. `origin/main`. Dev-time only,
+   never CI. Exit 0 = no structural drift: only then update
    `KNOWN_COMPATIBLE_CLAUDE_VERSION` in `src/claudeCompat.ts` to the new Claude Code CLI
    version. Exit 1 = structural drift: read the report and do NOT bump the pin — that is
    exactly the case this procedure exists to catch, and it needs parser investigation
@@ -91,8 +94,9 @@ JSONL format — a deliberate Tolerant Reader (see
    - the README's "Last validated" line
    - a CHANGELOG entry
    - `docs/claude-code-<version>-validation.md`
-   - `npm run schema:drift -- --base origin/main` (the PR's base branch), run once more: the
-     PR must carry no drift that the validation doc does not explain
+   - `npm run schema:drift -- --base origin/main` (the PR's base branch; the default `HEAD`
+     is a false green once the regeneration is committed, see step 7), run once more: the PR
+     must carry no drift that the validation doc does not explain
 
 This procedure is a drift-detector and coverage-gap surfacer, not a schema validator.
 Never turn it into a runtime contract the parser is bound to — that was deliberately
