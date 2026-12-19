@@ -52,9 +52,9 @@ describe('shutdown marker (`cost-state`) on the subagents', () => {
     expect(subagents.get(FOREGROUND)?.status).toBe('stopped');
   });
 
-  it('leaves stoppedAt unset so subagentRewake never re-wakes a subagent whose process is gone', () => {
-    // The `cost-state` line carries no timestamp, and a re-wake needs a `stoppedAt` to compare its
-    // own transcript against — no stamp, no candidate.
+  it('leaves stoppedAt unset: the snapshot carries no timestamp, subagentRewake dates the stop itself', () => {
+    // The `cost-state` line carries no timestamp. The re-wake check dates the stop from the session
+    // transcript's mtime and then wants a line written after it (subagentLiveness.outliveShutdown.test.ts).
     const subagents = new Map<string, SubAgent>();
     for (const line of LINES.slice(0, 6)) detectSubagents(line, subagents);
 

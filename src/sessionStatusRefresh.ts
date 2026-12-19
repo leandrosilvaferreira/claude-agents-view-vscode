@@ -4,6 +4,7 @@ import { applyNestedAgentLiveness } from './sessionDedupe';
 import { refreshNestedSubagents } from './nestedSubagents';
 import { enrichSubagentMetadata } from './subagentMetadata';
 import { refreshRewokenSubagents } from './subagentRewake';
+import { adoptCarriedOverSubagents } from './carriedOverSubagents';
 
 /**
  * Refresh of every known session's status and subagent metadata. Called from
@@ -16,7 +17,7 @@ import { refreshRewokenSubagents } from './subagentRewake';
  * assembleVisibleSessions uses for its own activePaths/now parameters. It is forwarded untouched
  * to computeSessionStatus.
  *
- * Three things happen per non-Codex session, in an order that matters, and all three run BEFORE
+ * Four things happen per non-Codex session, in an order that matters, and all four run BEFORE
  * `session.status` is computed:
  *
  * 1. enrichSubagentMetadata(session) fills a freshly-launched subagent's `agentId` from its
@@ -37,11 +38,15 @@ import { refreshRewokenSubagents } from './subagentRewake';
  * 2. refreshRewokenSubagents(session) flips a subagent the parser marked 'stopped' back to
  *    'working' when its own agent-<agentId>.jsonl shows it quietly resumed after its completion
  *    <task-notification> (see that file's own doc comment). Depends on step 1's `agentId`.
- * 3. refreshNestedSubagents(session) attaches the grandchildren using the same `agentId`.
+ * 3. adoptCarriedOverSubagents(session) lists the agents `/clear` moved into this session, which
+ *    has no launch line for them (see that file). After step 2, whose re-wake check then covers the
+ *    entries adopted on an earlier tick; before step 4, which returns early on an empty list, what
+ *    a session holds right after a `/clear`.
+ * 4. refreshNestedSubagents(session) attaches the grandchildren using the same `agentId`.
  *    See that function's own doc comment for why grandchild attachment runs on this cadence
  *    instead of on transcript parse to begin with.
  *
- * `session.status = computeSessionStatus(...)` runs LAST, after all three: its hasRunningAgents
+ * `session.status = computeSessionStatus(...)` runs LAST, after all four: its hasRunningAgents
  * check reads `sub.status` straight off `session.subagents`, so computing it any earlier would
  * miss a subagent step 2 just flipped back to 'working' on this very tick, under-reporting the
  * session itself as 'stopped' for one more refresh cycle.
@@ -56,6 +61,7 @@ export function refreshSessionStatuses(sessions: Session[], activityWindowMs: nu
     if (session.type !== 'codex') {
       enrichSubagentMetadata(session);
       refreshRewokenSubagents(session);
+      adoptCarriedOverSubagents(session);
       refreshNestedSubagents(session);
     }
     session.status = computeSessionStatus(session, activityWindowMs);

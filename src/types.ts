@@ -19,7 +19,7 @@ export interface SubAgent {
   lastInteractionTime?: number;
   latestUpdate?: string;
   resumedAt?: number; // Timestamp (ms) of the latest SendMessage that resumed it: an older completion belongs to the run before that
-  stoppedAt?: number; // Timestamp (ms) of the transcript entry that last marked this subagent stopped (subagentCompletion.ts) — subagentRewake.ts compares it with the subagent's own transcript mtime
+  stoppedAt?: number; // Timestamp (ms) of the transcript entry that last marked this subagent stopped (subagentCompletion.ts) — subagentRewake.ts compares it with the subagent's own transcript mtime. The shutdown snapshot has no timestamp: there subagentRewake.ts stamps the session transcript's mtime instead
   // "Grandchildren": subagents THIS subagent launched itself (joined on the sidecar's
   // parentAgentId — see subagentMetadata.ts's attachNestedSubagents). Deliberately one level
   // only — a depth-3 chain (a grandchild's own children) is truncated, not represented here.
@@ -28,7 +28,12 @@ export interface SubAgent {
   // subagent, so its host process exited with it. nestedSubagents.ts keys the grandchildren's
   // 'stopped' off THIS flag, not off Session.shutdownRecorded — that latch self-clears the moment
   // the session is resumed, while the grandchildren still died with the old process.
+  // subagentRewake.ts clears it when the subagent's own transcript shows a line written after the
+  // snapshot (it outlived it); carriedOverSubagents.ts sets it on the entries of a shut-down session.
   endedWithSession?: boolean;
+  // Listed from a sidecar by carriedOverSubagents.ts: this transcript never launched it (`/clear`
+  // moved a running agent here). Each refresh rebuilds these entries from the sidecars.
+  carriedOver?: boolean;
 }
 
 export interface Session {
@@ -70,7 +75,7 @@ export interface Session {
   lastEntryType?: string; // `type` of the last transcript entry — 'user' means Claude still owes a reply
   lastEntryIsThinking?: boolean; // Last conversational turn was a thinking-only block — mid-turn, still working
   lastEntryIsInterruption?: boolean; // Last user turn was Claude Code's own interruption sentinel (Esc), not a real prompt — overrides the 'user' reading of lastEntryType above. Recomputed on every message-bearing turn like lastEntryType, so it self-clears the moment a genuine next turn lands.
-  shutdownRecorded?: boolean; // Latch: the CLI's shutdown snapshot (`type:"cost-state"`, appended as the process exits) is the last thing written and no real turn followed it — the process is gone, so nothing in this session can still be working, whatever its subagents' own tracked status says. Self-clears to false on the next message-bearing turn (the session was resumed) — see turnSignals.ts's trackShutdownSignal.
+  shutdownRecorded?: boolean; // Latch: the CLI's shutdown snapshot (`type:"cost-state"`, appended as the process exits) is the last thing written and no real turn followed it — the process is gone, so the session reads 'stopped' unless subagentRewake.ts finds a subagent still writing after the snapshot. Self-clears to false on the next message-bearing turn (the session was resumed) — see turnSignals.ts's trackShutdownSignal.
   lastEntryIsApiError?: boolean; // Latch: the session's last real signal was an API error — a `system:api_error` entry (which carries no `message` of its own) or an assistant turn carrying `apiError`/`isApiErrorMessage`. Feeds computeSessionStatus's 'error' status. Self-clears back to false the instant any other message-bearing turn follows (Claude Code auto-retries some errors), same latch-that-self-clears shape as lastEntryIsInterruption above — see logParser.ts's trackApiErrorSignal.
   entrypoint?: string; // How the session started: 'claude-vscode'/'cli' = human, 'sdk-*' = spawned agent
   claudeVersion?: string; // Claude Code version stamped on the transcript (`version` field), for compat checks

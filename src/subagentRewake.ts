@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import { Session, SubAgent } from './types';
 import { candidateMetadataDirs, readAllSidecars } from './sidecarReader';
 import { IDLE_CEILING } from './sessionActivity';
+import { lastLineTime, mtimeOf } from './transcriptTail';
 
 // Real corpus: a finished subagent's own transcript can land up to 6-9s after its completion
 // notification's own timestamp (3/3,907 candidates; e.g. notification 10:50:24.4Z, file mtime
@@ -19,6 +20,15 @@ const REWAKE_SLACK_MS = 30 * 1000;
 // re-wakes MORE than 24h after its last completion would be missed by this ceiling.
 const REWAKE_HORIZON_MS = 24 * 60 * 60 * 1000;
 
+/** A subagent stopped by the shutdown snapshot needs a line written after it: Claude Code also
+ * bumps agent transcript mtimes without appending, right after that snapshot. One that has such a
+ * line outlived the snapshot, so the flag it was stopped with is cleared. */
+function survivedShutdown(sub: SubAgent, transcript: string, stoppedAt: number): boolean {
+  if (!sub.endedWithSession) return true;
+  sub.endedWithSession = lastLineTime(transcript) - stoppedAt <= REWAKE_SLACK_MS;
+  return !sub.endedWithSession;
+}
+
 /** A subagent eligible for a rewake check: stopped recently enough (REWAKE_HORIZON_MS) to still
  * be worth a stat() this tick, with both the agentId its own transcript is keyed under and the
  * timestamp it was stopped at. Collected via a type-guarded loop (rather than `.filter()` plus a
@@ -30,9 +40,14 @@ interface RewakeCandidate {
   stoppedAt: number;
 }
 
-function collectRewakeCandidates(subagents: SubAgent[], now: number): RewakeCandidate[] {
+function collectRewakeCandidates(session: Session, now: number): RewakeCandidate[] {
   const candidates: RewakeCandidate[] = [];
-  for (const sub of subagents) {
+  for (const sub of session.subagents) {
+    // The shutdown snapshot carries no timestamp: the transcript's mtime at the first refresh after
+    // it is the latest instant it can have been written.
+    if (sub.endedWithSession && sub.stoppedAt === undefined) {
+      sub.stoppedAt = mtimeOf(session.logFilePath);
+    }
     if (sub.agentId && sub.stoppedAt !== undefined && now - sub.stoppedAt <= REWAKE_HORIZON_MS) {
       candidates.push({ sub, agentId: sub.agentId, stoppedAt: sub.stoppedAt });
     }
@@ -60,10 +75,14 @@ function collectRewakeCandidates(subagents: SubAgent[], now: number): RewakeCand
  * the evidence for it is gone. The next completion notification resets `stoppedAt`
  * (subagentCompletion.ts), so a re-woken agent that finishes is stopped again by the parser
  * itself. Antigravity has no sidecars/agentId, so this no-ops for it.
+ *
+ * A subagent stopped by the CLI's shutdown snapshot (`endedWithSession`) asks for more than a newer
+ * mtime: a line stamped after the stop (survivedShutdown). That is how one that outlives the
+ * snapshot (`/background`, two writers on one session file) reads as working again.
  */
 export function refreshRewokenSubagents(session: Session): void {
   const now = Date.now();
-  const candidates = collectRewakeCandidates(session.subagents, now);
+  const candidates = collectRewakeCandidates(session, now);
   if (candidates.length === 0) {
     return;
   }
@@ -86,7 +105,7 @@ export function refreshRewokenSubagents(session: Session): void {
       sub.status = 'stopped'; // No transcript on disk: nothing says it ever ran again.
       continue;
     }
-    const rewoken = mtime - stoppedAt > REWAKE_SLACK_MS && now - mtime < IDLE_CEILING;
-    sub.status = rewoken ? 'working' : 'stopped';
+    const fresh = mtime - stoppedAt > REWAKE_SLACK_MS && now - mtime < IDLE_CEILING;
+    sub.status = fresh && survivedShutdown(sub, transcript, stoppedAt) ? 'working' : 'stopped';
   }
 }

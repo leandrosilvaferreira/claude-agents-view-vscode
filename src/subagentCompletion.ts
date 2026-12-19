@@ -127,20 +127,21 @@ export function detectAgentsKilled(json: LogEntry, currentSubagents: Map<string,
 /**
  * The CLI's shutdown snapshot (`type:"cost-state"`, the last line a process writes when it exits
  * or leaves the conversation — see turnSignals.ts's trackShutdownSignal) ends every subagent still
- * 'working', the synchronous ones too: they all run inside the process that just left, so none can
- * ever report back. Real corpus: a dead process's subagent transcripts never grew more than 3.3s
- * past the marker. Unlike `agents_killed` above there is no isBackground gate, because nothing
+ * 'working', the synchronous ones too: they all ran under the conversation that just ended, so none
+ * can report back to it. Real corpus: a dead process's subagent transcripts never grew more than
+ * 3.3s past the marker. Unlike `agents_killed` above there is no isBackground gate, because nothing
  * survives the process itself. No `stoppedAt` is stamped (the snapshot carries no timestamp) and
- * the one an already-finished subagent carries is cleared too, which keeps subagentRewake.ts from
- * treating any of them as a re-wake candidate — a dead process wakes nothing, yet a finished
- * agent's own transcript, last written seconds before the exit, still passes the re-wake check for
- * IDLE_CEILING. A subagent the same file later resumes (SendMessage once the session itself has
+ * the one an already-finished subagent carries is cleared too: subagentRewake.ts then dates the
+ * stop from the session transcript's mtime and revives only a subagent whose own transcript holds a
+ * line stamped after it — never one whose mtime was merely bumped, or that was last written seconds
+ * before the exit. A subagent the same file later resumes (SendMessage once the session itself has
  * resumed) is re-activated by reactivateSubagent, which resets every flag set here.
  *
- * KNOWN LIMIT: a fork that KEEPS its parent alive also snapshots (`/background` — in the CLI
- * binary, never seen in the local corpus, where all 15 markers followed by real turns were fresh
- * processes resuming the same session id). There the parent's live subagents would be stopped
- * early and stay stopped.
+ * The process does not always exit. `/clear` carries a running agent into the new session's
+ * `subagents/` directory (carriedOverSubagents.ts lists it there). A fork that KEEPS its parent
+ * alive also snapshots (`/background` — in the CLI binary, never seen in the local corpus, where all
+ * 15 markers followed by real turns were fresh processes resuming the same session id): the
+ * parent's live subagents are stopped here and shown again once they write past the marker.
  *
  * Claude-only by construction: no Antigravity transcript carries this entry type.
  */
