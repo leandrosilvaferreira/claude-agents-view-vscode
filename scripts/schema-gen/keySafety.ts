@@ -30,10 +30,11 @@
  *    `KNOWN_DYNAMIC_KEY_CONTAINERS` and `OPAQUE_KEY_CONTAINERS`.
  *  - A key can be a normal, safe, widely-shared field name (`input`) whose value is only
  *    untrusted third-party content *sometimes* — depending on a SIBLING field's value, not on
- *    the key or its container at all. A `message.content[]` block's `input` holds a built-in
- *    tool's own well-known parameters (Bash's `command`, Read's `file_path`) when `name` is a
- *    built-in tool, but an MCP server's own arbitrary parameter names when `name` was minted by
- *    that server (`mcp__<server>__<tool>`). Neither `isSchemaLikeKey` nor
+ *    the key or its container at all. A tool call's `input` — in a `message.content[]` block, or at
+ *    the top level of a standalone `call-started` line — holds a built-in tool's own well-known
+ *    parameters (Bash's `command`, Read's `file_path`) when `name` is a built-in tool, but an MCP
+ *    server's own arbitrary parameter names when `name` was minted by that server
+ *    (`mcp__<server>__<tool>`). Neither `isSchemaLikeKey` nor
  *    `isKnownDynamicKeyContainer` can see a sibling field, so this needs its own check; see
  *    `isMcpToolUseInputKey`.
  */
@@ -132,13 +133,27 @@ export function isKnownDynamicKeyContainer(key: string): boolean {
   return KNOWN_DYNAMIC_KEY_CONTAINERS.has(key) || OPAQUE_KEY_CONTAINERS.has(key);
 }
 
+/**
+ * `type` values of an object that carries ONE tool call's own `name` + `input`: a
+ * `message.content[]` tool_use block, or the standalone `call-started` line Claude Code writes
+ * when a call begins — the same pair, but at the TOP LEVEL of the line with no `message` wrapper.
+ * Both hold the same third-party parameter names, so both get the sibling-context guards below;
+ * recognising only `tool_use` left a `call-started` line's `input` keys uncollapsed.
+ */
+const TOOL_CALL_RECORD_TYPES: ReadonlySet<string> = new Set(['tool_use', 'call-started']);
+
+function isToolCallRecord(container: Record<string, unknown>): boolean {
+  return typeof container.type === 'string' && TOOL_CALL_RECORD_TYPES.has(container.type);
+}
+
 const MCP_TOOL_NAME_PREFIX = 'mcp__';
 
 /**
- * True when `container` is a `message.content[]` tool_use block whose `name` was minted by an
- * MCP server, and `key` is that block's `input` field. An MCP server defines its own tool
+ * True when `container` is a tool-call record (`isToolCallRecord`: a `message.content[]` tool_use
+ * block or a standalone `call-started` line) whose `name` was minted by an MCP server, and `key`
+ * is that record's `input` field. An MCP server defines its own tool
  * parameter names — exactly as untrusted/third-party as `structuredContent`'s fields — but
- * `input` is an ordinary field name every tool_use block has, including a BUILT-IN tool's
+ * `input` is an ordinary field name every tool call has, including a BUILT-IN tool's
  * (Bash's `command`, Read's `file_path`), whose own parameter names must keep recording
  * normally. That makes this judgeable only from a SIBLING field's value (`type`/`name`), never
  * from `key`'s own name or shape the way `isKnownDynamicKeyContainer`/`isSchemaLikeKey` above
@@ -147,7 +162,7 @@ const MCP_TOOL_NAME_PREFIX = 'mcp__';
 export function isMcpToolUseInputKey(container: Record<string, unknown>, key: string): boolean {
   return (
     key === 'input' &&
-    container.type === 'tool_use' &&
+    isToolCallRecord(container) &&
     typeof container.name === 'string' &&
     container.name.startsWith(MCP_TOOL_NAME_PREFIX)
   );
@@ -158,7 +173,8 @@ const STRUCTURED_OUTPUT_ATTACHMENT_TYPE = 'structured_output';
 
 /**
  * True when `key` holds the caller-defined result of a structured-output request: the `input` of
- * the built-in `StructuredOutput` tool_use block, or the `data` of the `structured_output`
+ * the built-in `StructuredOutput` tool call (a tool_use block or a standalone `call-started`
+ * line — see `isToolCallRecord`), or the `data` of the `structured_output`
  * attachment that echoes it (workflow and subagent runs; both shapes predate 2.1.280). Both are a JSON
  * schema someone else wrote, so their field names are project vocabulary — a real run added about
  * 25 business-domain names of a private project to the committed observations and
@@ -168,7 +184,7 @@ const STRUCTURED_OUTPUT_ATTACHMENT_TYPE = 'structured_output';
  */
 export function isStructuredOutputPayloadKey(container: Record<string, unknown>, key: string): boolean {
   if (key === 'input') {
-    return container.type === 'tool_use' && container.name === STRUCTURED_OUTPUT_TOOL_NAME;
+    return isToolCallRecord(container) && container.name === STRUCTURED_OUTPUT_TOOL_NAME;
   }
   return key === 'data' && container.type === STRUCTURED_OUTPUT_ATTACHMENT_TYPE;
 }

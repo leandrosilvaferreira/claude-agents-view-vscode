@@ -46,10 +46,12 @@ import {
  * way regardless of its own shape, since a short, punctuation-free real value (a tracked
  * filename, a bare-word answer, a third-party tool's own parameter name) would otherwise pass
  * the identifier check and leak through anyway. A fifth, context-dependent safeguard
- * (`isMcpToolUseInputKey`) covers a `message.content[]` tool_use block's `input` field
- * specifically when `name` was minted by an MCP server — that can't be judged from the key
+ * (`isMcpToolUseInputKey`) covers a tool call's `input` field — in a `message.content[]`
+ * tool_use block, or at the top level of a standalone `call-started` line — specifically when
+ * `name` was minted by an MCP server — that can't be judged from the key
  * alone (a built-in tool's `input` must keep recording its own parameter names normally), only
- * from the sibling `type`/`name` fields on the same object.
+ * from the sibling `type`/`name` fields on the same object. Nested keys (`walkValue`) and a
+ * line's own top-level keys (`collectFields`) both apply it, through `forcesDynamicChildKeys`.
  */
 
 /** Top-level fields are depth 1; nesting stops recording once a path reaches this depth. */
@@ -150,6 +152,20 @@ interface WalkContext {
   forceDynamicKey?: boolean;
 }
 
+/** True when the value at `key`, read off `container`, is a map whose own keys must all collapse
+ * onto DYNAMIC_KEY_SEGMENT: a known dynamic-key/opaque container by name, or — judged from
+ * `container`'s sibling `type`/`name` (keySafety.ts) — an MCP tool call's `input` or a
+ * structured-output payload. One shared check for `walkValue`'s nested keys AND `collectFields`'
+ * top-level ones, so the two can't drift apart: a standalone `call-started` line carries its tool
+ * call's `input` at the top level of the line, where only `collectFields` sees it. */
+function forcesDynamicChildKeys(container: Record<string, unknown>, key: string): boolean {
+  return (
+    isKnownDynamicKeyContainer(key) ||
+    isMcpToolUseInputKey(container, key) ||
+    isStructuredOutputPayloadKey(container, key)
+  );
+}
+
 /** One value at `ctx.path`, plus (below MAX_FIELD_DEPTH) everything nested inside it — adds
  * directly into `fields` (mutated in place) instead of returning a fresh Record merged by the
  * caller at every recursive step, so a wide/deep single line no longer re-copies its own
@@ -197,10 +213,7 @@ function walkValue(value: unknown, ctx: WalkContext, fields: Map<string, FieldOb
           // `value` here is the CURRENT object being iterated — the container itself for the
           // static name check, and the tool_use block for the MCP sibling-context check (see
           // isMcpToolUseInputKey's own doc comment for why that one needs the container).
-          forceDynamicKey:
-            isKnownDynamicKeyContainer(key) ||
-            isMcpToolUseInputKey(value, key) ||
-            isStructuredOutputPayloadKey(value, key),
+          forceDynamicKey: forcesDynamicChildKeys(value, key),
         },
         fields,
       );
@@ -215,7 +228,13 @@ function collectFields(value: Record<string, unknown>, version: string): Record<
       addField(fields, DYNAMIC_KEY_SEGMENT, newFieldObservation(fieldValue, version));
       continue;
     }
-    walkValue(fieldValue, { path: key, depth: 1, version, forceDynamicKey: isKnownDynamicKeyContainer(key) }, fields);
+    // `value` is the line's own root object, so a top-level `input` is judged against its sibling
+    // `type`/`name` here exactly as walkValue judges a nested one.
+    walkValue(
+      fieldValue,
+      { path: key, depth: 1, version, forceDynamicKey: forcesDynamicChildKeys(value, key) },
+      fields,
+    );
   }
   return Object.fromEntries(fields);
 }

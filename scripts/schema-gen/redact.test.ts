@@ -359,3 +359,31 @@ describe('redact — MCP tool_use input is opaque, built-in tool input is not (i
     expect(input.description).toMatch(PLACEHOLDER);
   });
 });
+
+// Sibling top-level describe (not nested above): Claude Code also writes a standalone
+// `call-started` line when a tool call begins, with the call's `name` and `input` at the TOP LEVEL
+// of the line. `input`'s sibling context is then the line's own root object, which redactObject
+// hands down as `parent` to the root's direct children — so redact.ts needs no change of its own,
+// and these pin that instead of assuming it.
+describe('redact — call-started tool input at the top level of the line', () => {
+  function callStartedLine(name: string, input: Record<string, unknown>) {
+    return { type: 'call-started', toolUseId: 'toolu_1', name, input };
+  }
+
+  it("redacts an MCP-minted call-started line's input parameter names", () => {
+    const line = callStartedLine('mcp__demo__create_thing', { repo_owner: 'x', issue_body: [{ id: 'y' }] });
+
+    const serialized = JSON.stringify(redact(line));
+
+    expect(serialized).not.toContain('repo_owner');
+    expect(serialized).not.toContain('issue_body');
+    expect(serialized).toMatch(/"Sample key \d+":"Sample text \d+"/);
+  });
+
+  it("keeps a built-in tool's call-started input parameter names literal", () => {
+    const result = redact(callStartedLine('Bash', { command: 'ls' }));
+
+    expect(Object.keys(result.input)).toEqual(['command']);
+    expect(result.input.command).toMatch(PLACEHOLDER);
+  });
+});

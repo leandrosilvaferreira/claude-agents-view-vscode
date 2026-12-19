@@ -143,6 +143,24 @@ describe('isMcpToolUseInputKey', () => {
     expect(isMcpToolUseInputKey({ type: 'text', name: 'mcp__github__create_issue' }, 'input')).toBe(false);
     expect(isMcpToolUseInputKey({ name: 'mcp__github__create_issue' }, 'input')).toBe(false);
   });
+
+  // Claude Code also writes a standalone `call-started` line when a tool call begins: the same
+  // `name` + `input` pair sits at the TOP LEVEL of the line instead of inside a
+  // `message.content[]` block, and `input` holds the same untrusted parameter names.
+  const mcpCallStarted = { ...mcpToolUse, type: 'call-started' };
+
+  it('flags `input` under an MCP-minted call-started line', () => {
+    expect(isMcpToolUseInputKey(mcpCallStarted, 'input')).toBe(true);
+  });
+
+  it('does not flag `input` under a built-in call-started line', () => {
+    expect(isMcpToolUseInputKey({ ...builtinToolUse, type: 'call-started' }, 'input')).toBe(false);
+  });
+
+  it('does not flag a sibling key other than `input`, even under an MCP call-started line', () => {
+    expect(isMcpToolUseInputKey(mcpCallStarted, 'name')).toBe(false);
+    expect(isMcpToolUseInputKey(mcpCallStarted, 'toolUseId')).toBe(false);
+  });
 });
 
 // The result of a structured-output request is a JSON schema someone else wrote, so its field
@@ -175,5 +193,17 @@ describe('isStructuredOutputPayloadKey', () => {
     expect(isStructuredOutputPayloadKey(structuredOutputToolUse, 'data')).toBe(false);
     expect(isStructuredOutputPayloadKey(structuredOutputAttachment, 'input')).toBe(false);
     expect(isStructuredOutputPayloadKey(structuredOutputAttachment, 'toolUseID')).toBe(false);
+  });
+
+  // A standalone `call-started` line (see isMcpToolUseInputKey's tests above) carries the same
+  // StructuredOutput payload at the top level of the line.
+  const structuredOutputCallStarted = { ...structuredOutputToolUse, type: 'call-started' };
+
+  it('flags `input` under a StructuredOutput call-started line', () => {
+    expect(isStructuredOutputPayloadKey(structuredOutputCallStarted, 'input')).toBe(true);
+  });
+
+  it('does not flag `input` under another built-in tool on a call-started line', () => {
+    expect(isStructuredOutputPayloadKey({ ...structuredOutputCallStarted, name: 'Bash' }, 'input')).toBe(false);
   });
 });

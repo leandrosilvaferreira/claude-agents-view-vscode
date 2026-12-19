@@ -327,3 +327,40 @@ describe('aggregateSchema — MCP tool_use input is opaque, built-in tool input 
     expect(paths).not.toContain('message.content.[].input.[dynamic-key]');
   });
 });
+
+// Sibling top-level describe (not nested above): Claude Code also writes a standalone
+// `call-started` line when a tool call begins, with the call's `name` and `input` at the TOP LEVEL
+// of the line — no `message.content[]` wrapper. Those keys go through collectFields' own loop, not
+// walkValue's nested one, so that loop needs the same sibling-context guards as walkValue.
+describe('aggregateSchema — call-started tool input at the top level of the line', () => {
+  /** Field paths recorded for one call-started line. */
+  async function callStartedPaths(name: string, input: Record<string, unknown>): Promise<string[]> {
+    const line = parsedLine({ type: 'call-started', toolUseId: 'toolu_1', name, input });
+
+    const { model } = await aggregateSchema(toResults([line]));
+
+    return Object.keys(model.types['call-started'].fields);
+  }
+
+  it('collapses an MCP-minted call-started line onto input.[dynamic-key]', async () => {
+    const paths = await callStartedPaths('mcp__demo__create_thing', { repo_owner: 'x', issue_body: [{ id: 'y' }] });
+
+    expect(paths).toContain('input.[dynamic-key]');
+    expect(paths).not.toContain('input.repo_owner');
+    expect(paths.some((path) => path.startsWith('input.issue_body'))).toBe(false);
+  });
+
+  it("collapses a StructuredOutput call-started line — its input is a caller-defined schema, not the tool's own parameters", async () => {
+    const paths = await callStartedPaths('StructuredOutput', { someProjectField: 'x' });
+
+    expect(paths).toContain('input.[dynamic-key]');
+    expect(JSON.stringify(paths)).not.toContain('someProjectField');
+  });
+
+  it("keeps a built-in tool's call-started parameter names as literal field paths", async () => {
+    const paths = await callStartedPaths('Bash', { command: 'ls' });
+
+    expect(paths).toContain('input.command');
+    expect(paths).not.toContain('input.[dynamic-key]');
+  });
+});
