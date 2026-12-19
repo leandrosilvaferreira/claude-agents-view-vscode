@@ -287,6 +287,13 @@ const CONTAINER_CASES: ParityCase[] = [
     neverLiteral: ['hookSpecificOutput', 'updatedMCPToolOutput', 'resource_list'],
   },
   {
+    label: 'toolUseResult.annotations, the AskUserQuestion map keyed by question text, collapses a one-word question',
+    line: { type: 'user', toolUseResult: { annotations: { Proceed: { notes: 'x' } } } },
+    literal: ['toolUseResult.annotations'],
+    collapsedUnder: ['toolUseResult.annotations'],
+    neverLiteral: ['Proceed'],
+  },
+  {
     label: 'a container whose value is an array of maps collapses the maps keys',
     line: { type: 'user', toolUseResult: { answers: [{ LICENSE: 'x' }] } },
     collapsedUnder: ['toolUseResult.answers'],

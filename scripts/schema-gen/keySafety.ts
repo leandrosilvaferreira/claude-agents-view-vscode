@@ -121,6 +121,7 @@ export function isSchemaLikeKey(key: string): boolean {
  */
 export const KNOWN_DYNAMIC_KEY_CONTAINERS: ReadonlySet<string> = new Set([
   'answers', // toolUseResult.answers — AskUserQuestion's answer map, keyed by question text
+  'annotations', // toolUseResult.annotations — AskUserQuestion's map, keyed by question text like answers
   'trackedFileBackups', // snapshot.trackedFileBackups — keyed by the real tracked filename
   'artifacts', // keyed by an artifact id/name
   '_meta', // mcpMeta._meta — MCP metadata map, keyed by arbitrary MCP-defined keys

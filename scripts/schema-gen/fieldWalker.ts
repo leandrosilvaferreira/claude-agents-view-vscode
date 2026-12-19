@@ -22,8 +22,9 @@ import { FieldObservation } from './schemaModel';
  * be normal structure. A fourth safeguard covers a key that *looks* safe but isn't: every child
  * of a known dynamic-key-map or opaque container field (keySafety.ts's
  * `KNOWN_DYNAMIC_KEY_CONTAINERS`/`OPAQUE_KEY_CONTAINERS`, both fed through the same
- * `isKnownDynamicKeyContainer` check — `answers`, `trackedFileBackups`, `artifacts`, `_meta`,
- * `args`, `wireToolInputs`, `wireIngestContext`, `structuredContent`, `properties`, `response`)
+ * `isKnownDynamicKeyContainer` check — `answers`, `annotations`, `trackedFileBackups`,
+ * `artifacts`, `_meta`, `args`, `wireToolInputs`, `wireIngestContext`, `structuredContent`,
+ * `properties`, `response`)
  * collapses the same way regardless of its own shape, since a short, punctuation-free real value
  * (a tracked filename, a bare-word answer, a third-party tool's own parameter name) would
  * otherwise pass the identifier check and leak through anyway. A fifth, context-dependent

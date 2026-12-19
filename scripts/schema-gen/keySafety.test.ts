@@ -106,6 +106,7 @@ describe('isSchemaLikeKey — opaque per-call ids (Finding C)', () => {
 describe('isKnownDynamicKeyContainer', () => {
   it.each([
     'answers',
+    'annotations', // toolUseResult.annotations: AskUserQuestion's map keyed by question text, like answers
     'trackedFileBackups',
     'artifacts',
     '_meta',
@@ -296,7 +297,7 @@ describe('mcpMeta children allowlist', () => {
 // per-module suites test each module's own position tracking, guardParity.test.ts proves the two
 // agree through these two functions.
 describe('hasOpaqueChildren', () => {
-  it.each(['answers', 'wireToolInputs', '_meta', 'properties', 'response', 'args'])(
+  it.each(['answers', 'annotations', 'wireToolInputs', '_meta', 'properties', 'response', 'args'])(
     'flags the known container %j by its name alone, with or without a container to read',
     (key) => {
       expect(hasOpaqueChildren(undefined, key)).toBe(true);
