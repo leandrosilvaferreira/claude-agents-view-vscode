@@ -58,6 +58,12 @@ export interface LogEntry {
   // `type: "system"`; read unconditionally in parseLogLine rather than trackTurnSignals, since
   // these entries carry no `message` of their own.
   subtype?: string;
+  // Only on `type: 'queue-operation'`: 'enqueue', 'remove', ... (see subagentCompletion.ts's notificationTargets)
+  operation?: string;
+  // On a `user` turn: what produced it ('task-notification', 'human', 'peer', ...) and, on newer CLIs,
+  // when it was SENT, in epoch ms (`timestamp` is when it was delivered) — see subagentCompletion.ts's entryTime.
+  origin?: { kind?: string };
+  sentAtMs?: number;
   name?: string;
   id?: string;
   isSidechain?: boolean;

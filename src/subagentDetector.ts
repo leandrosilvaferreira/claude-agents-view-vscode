@@ -5,6 +5,7 @@ import {
   detectAgentsKilled,
   detectCompletions,
   detectSessionShutdown,
+  entryTime,
   findSubagentEntryByTarget,
 } from './subagentCompletion';
 
@@ -165,17 +166,19 @@ function detectSendMessageResume(json: LogEntry, currentSubagents: Map<string, S
       if (!entry || entry[1].status === 'working') {
         continue;
       }
+      entry[1].resumedAt = entryTime(json);
       reactivateSubagent(currentSubagents, entry, block.id);
     }
   }
 }
 
-/** Re-keys the map entry to the SendMessage's own tool_use id, flips it back to 'working', and
- * flags it backgrounded: Claude Code always resumes a finished subagent in the background, even
- * one originally launched synchronously (133 of 347 real resumes target a sync-launched agent, all
- * completing via <task-notification> — see types.ts's `isBackground` doc comment). Without this,
- * `agents_killed` (subagentCompletion.ts's detectAgentsKilled) can never reach a resumed
- * synchronous agent — rewake can't recover it either, since `stoppedAt` is cleared right below.
+/** Re-keys the map entry to the SendMessage's own tool_use id, flips it back to 'working' (unless
+ * that run is already over), and flags it backgrounded: Claude Code always resumes a finished
+ * subagent in the background, even one originally launched synchronously (133 of 347 real resumes
+ * target a sync-launched agent, all completing via <task-notification> — see types.ts's
+ * `isBackground` doc comment). Without this, `agents_killed` (subagentCompletion.ts's
+ * detectAgentsKilled) can never reach a resumed synchronous agent — rewake can't recover it either,
+ * since `stoppedAt` is cleared right below.
  * `launchId` is set once — on the FIRST resume only, when it's still unset — so a later resume
  * never overwrites the original launch id it needs to keep pointing at (see
  * detectSendMessageResume's doc comment on why that id must survive the rekey). */
@@ -185,9 +188,13 @@ function reactivateSubagent(currentSubagents: Map<string, SubAgent>, entry: [str
   if (sub.launchId === undefined) {
     sub.launchId = oldId;
   }
-  sub.status = 'working';
+  // The resumed run may already be over: its completion can be appended BEFORE the SendMessage line
+  // that started it (assistant lines are flushed late), leaving `stoppedAt` newer than the call.
+  if ((sub.stoppedAt ?? 0) <= (sub.resumedAt ?? Infinity)) {
+    sub.status = 'working';
+    sub.stoppedAt = undefined;
+  }
   sub.isBackground = true;
-  sub.stoppedAt = undefined;
   sub.endedWithSession = false; // resumed in the live process now: see SubAgent.endedWithSession
   sub.id = newId;
   currentSubagents.set(newId, sub);

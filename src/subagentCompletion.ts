@@ -78,8 +78,19 @@ export function detectCompletions(json: LogEntry, currentSubagents: Map<string, 
     }
   }
 
-  detectTaskNotificationCompletion(json, currentSubagents);
-  detectTeammateIdleCompletion(json, currentSubagents);
+  const targets = notificationTargets(json, currentSubagents);
+  detectTaskNotificationCompletion(json, targets);
+  detectTeammateIdleCompletion(json, targets);
+}
+
+/** A `queue-operation` `remove` repeats the text of an earlier `enqueue`, stamped with the REMOVAL
+ * time, so stop()'s time guard cannot tell it is old. It only stands in for an agent nothing else
+ * has stopped, and never for a resumed one. */
+function notificationTargets(json: LogEntry, currentSubagents: Map<string, SubAgent>): Map<string, SubAgent> {
+  if (json.operation !== 'remove') {
+    return currentSubagents;
+  }
+  return new Map([...currentSubagents].filter(([, sub]) => sub.status === 'working' && sub.resumedAt === undefined));
 }
 
 /**
@@ -201,9 +212,9 @@ function detectTaskNotificationCompletion(json: LogEntry, currentSubagents: Map<
   }
 }
 
-/** The notification reaches the parent transcript in three shapes, and a given agent may only ever
- * get one of them: a plain user turn (message.content), a `queue-operation` entry (top-level
- * content), or a `queued_command` attachment (attachment.prompt). Read all three. */
+/** One notification reaches the parent transcript in several lines: a `queue-operation`
+ * `enqueue` (top-level content), then a user turn (message.content) or a `queued_command`
+ * attachment (attachment.prompt, ORIGINAL timestamp) and a `remove` (content again). Read all. */
 function getEntryText(json: LogEntry): string {
   const parts: string[] = [];
   const content = json.message?.content;
@@ -233,13 +244,23 @@ function markStopped(currentSubagents: Map<string, SubAgent>, id: string, at: nu
 }
 
 /** `stoppedAt` feeds subagentRewake.ts: a subagent can start running again after its completion
- * notification without the parent transcript saying so (see that file). */
+ * notification without the parent transcript saying so (see that file). A completion older than the
+ * latest resume or stop is a replay of an earlier run (attachment, re-appended line): ignored. */
 function stop(sub: SubAgent, at: number | undefined): void {
+  if (at !== undefined && at < Math.max(sub.resumedAt ?? 0, sub.stoppedAt ?? 0)) {
+    return;
+  }
   sub.status = 'stopped';
   sub.stoppedAt = at;
 }
 
-function entryTime(json: LogEntry): number | undefined {
+/** The time a line speaks for. A notice delivered later as a user turn (`origin.kind`
+ * 'task-notification') is stamped with the DELIVERY time, which would pass stop()'s guard even when
+ * it belongs to the run before a resume; `sentAtMs` (newer CLIs) keeps the time it was sent. */
+export function entryTime(json: LogEntry): number | undefined {
+  if (json.origin?.kind === 'task-notification' && typeof json.sentAtMs === 'number') {
+    return json.sentAtMs;
+  }
   const t = json.timestamp ? Date.parse(json.timestamp) : NaN;
   return Number.isNaN(t) ? undefined : t;
 }
