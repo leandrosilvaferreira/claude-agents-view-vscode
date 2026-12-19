@@ -7,7 +7,6 @@ describe('BUILT_IN_TOOL_NAMES', () => {
   it('lists exactly Claude Code’s own tools — widening it would publish a third party’s parameter names', () => {
     expect([...BUILT_IN_TOOL_NAMES].sort()).toEqual([
       'Agent',
-      'Artifact',
       'AskUserQuestion',
       'Bash',
       'Edit',

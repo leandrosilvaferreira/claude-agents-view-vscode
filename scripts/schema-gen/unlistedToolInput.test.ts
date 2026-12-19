@@ -104,6 +104,13 @@ const OPAQUE_CASES: OpaqueCase[] = [
     line: { ...standaloneCall(UNSEEN_LINE_KIND, 'Bash', THIRD_PARTY_INPUT), server_name: 'acme' },
     placeholder: LINE_INPUT_PLACEHOLDER,
   },
+  // `Artifact` is host-provided and its `input.files` is a map keyed by file path: path-shaped keys
+  // collapse by shape, a bare-word one would not, so the tool stays off the list (builtInTools.ts).
+  {
+    label: 'the Artifact tool, whose input.files map can hold a bare-word key',
+    line: standaloneCall('call-started', 'Artifact', { files: { repo_owner: { path: 'x' } }, issue_body: 'y' }),
+    placeholder: LINE_INPUT_PLACEHOLDER,
+  },
 ];
 
 // A record whose `name` is not a string (or that has none) is no tool call this rule can judge: its

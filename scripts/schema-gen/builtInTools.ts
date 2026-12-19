@@ -22,10 +22,12 @@
  * un-collapse it, and builtInTools.test.ts pins the exact members.
  *
  * Listing a tool vouches for its own parameter NAMES, not for the keys of a map one of them
- * carries. `Artifact` has one: `input.files`, keyed by file path. Every key seen so far is
- * path-shaped (a `/` or a `.`), so `isSchemaLikeKey` collapses it on shape, but a bare-word key
- * (`LICENSE`) would not collapse — the `trackedFileBackups` case. `files` cannot become a container
- * by name: in four other places it is an array of objects with fixed field names.
+ * carries, so a tool whose `input` holds such a map stays off the list until a guard for that map
+ * exists. A host-provided tool can do this: `Artifact`'s `input.files` is keyed by file path.
+ * Path-shaped keys (a `/` or a `.`) collapse by shape (`isSchemaLikeKey`), but a bare-word key
+ * (`LICENSE`) would not — the `trackedFileBackups` case — so `Artifact` is deliberately NOT listed
+ * and its whole `input` collapses. `files` cannot become a container by name: in four other
+ * places it is an array of objects with fixed field names.
  *
  * Adding a tool is a reviewed decision — a wrong entry publishes a third party's vocabulary:
  *  1. Check it is Claude Code's own tool, not an MCP, plugin or user tool a transcript happens to
@@ -45,7 +47,6 @@
  */
 export const BUILT_IN_TOOL_NAMES: ReadonlySet<string> = new Set([
   'Agent',
-  'Artifact',
   'AskUserQuestion',
   'Bash',
   'Edit',
