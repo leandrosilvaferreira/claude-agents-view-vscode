@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.3] - 2026-12-18
+
+### Changed
+
+- Validated against Claude Code 2.1.353 (the previous pin was 2.1.306), so the "unvalidated Claude Code version" warning no longer appears for 2.1.307 through 2.1.353. Over that span Claude Code added ten new kinds of lines to the transcript (`session-owner`, `api-request-route`, `data-flow-records`, `data-flow-incomplete`, `tools-used`, `call-started`, `derived-from`, `denial-counts`, `repl-mode`, and a `subagent_file_changes` system line), plus extra fields on existing lines and extra keys in the subagent metadata files. None of the new lines carries a conversation message, and parsing every transcript that has them, with and without them, gives the same result in all 9,216 files checked, so the parser needed no change; a regression test now keeps it that way. See the [validation scope and results](docs/claude-code-2.1.353-validation.md).
+
 ## [0.6.2] - 2026-10-21
 
 ### Fixed

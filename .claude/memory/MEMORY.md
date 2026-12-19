@@ -38,7 +38,7 @@
 
 - [Workflow journal is not a session](architecture-workflow-journal-not-a-session.md) — `subagents/workflows/wf_*/journal.jsonl` has no isSidechain, so the recursive watcher registered a phantom session "journal"; session registration is layout-based (`isClaudeSessionFile`).
 
-- [schema:generate leaks free-form payload vocabulary](architecture-schema-gen-freeform-payloads-leak-vocabulary.md) — StructuredOutput input / structured_output data / journal result field names reach the committed schema (redactor scrubs values only); grep the diff before committing; readline splits U+2028.
+- [schema:generate leaks free-form payload vocabulary](architecture-schema-gen-freeform-payloads-leak-vocabulary.md) — StructuredOutput input / structured_output data / journal result field names reach the committed schema (redactor scrubs values only); read every NEW key before committing (`npm run schema:drift`); readline splits U+2028; reincidiu com `call-started` (2.1.353).
 
 - [Detecção de atividade sem processo externo](architecture-activity-detection-no-external-process.md) — lsof nunca achou arquivo (251 mil execuções, 0 acertos), removido na 0.6.0; watcher VS Code + mtime + tick, sem fs.watch recursivo.
 
@@ -51,3 +51,5 @@
 - [Open VSX demora a listar a versão nova](reference-open-vsx-demora-listar-versao-nova.md) — API dá 404 e `latest` antigo por ~2-4 min após o release; não é falha, repetir a consulta.
 
 - [Não esperar o Codex indefinidamente para mergear](feedback-nao-esperar-codex-indefinidamente.md) — review reinicia a cada push; tratar as threads uma vez e mergear com CI verde.
+
+- [CLI do PATH à frente das transcrições](architecture-cli-instalado-adiante-das-transcricoes.md) — 2.1.353 no PATH, corpus só até 2.1.352: valide com sessão headless antes de mover o pin.
