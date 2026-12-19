@@ -131,6 +131,8 @@ describe('redact', () => {
     'wireIngestContext',
     'structuredContent',
     'properties',
+    'response',
+    'args',
   ])(
     'redacts a bare, identifier-shaped child key under the known dynamic-key container %j instead of keeping it literally',
     (containerKey) => {
@@ -315,8 +317,9 @@ describe('redact — opaque containers collapse at every depth (item 2)', () => 
   });
 });
 
-// Sibling top-level describe (not nested above) — item 2: an MCP server's own tool_use `input`
-// is opaque, but a built-in tool's `input` (Bash, Read, ...) must keep its parameter names.
+// Sibling top-level describe (not nested above) — item 2: a third-party tool's own tool_use `input`
+// (an MCP server's, here) is opaque, but a built-in tool's `input` (Bash, Read, ...) must keep its
+// parameter names.
 describe('redact — MCP tool_use input is opaque, built-in tool input is not (item 2)', () => {
   function toolUseLine(name: string, input: Record<string, unknown>) {
     return {
@@ -357,5 +360,125 @@ describe('redact — MCP tool_use input is opaque, built-in tool input is not (i
     expect(Object.keys(input).sort()).toEqual(['command', 'description']);
     expect(input.command).toMatch(PLACEHOLDER);
     expect(input.description).toMatch(PLACEHOLDER);
+  });
+});
+
+// Sibling top-level describe (not nested above): Claude Code also writes a standalone
+// `call-started` line when a tool call begins, with the call's `name` and `input` at the TOP LEVEL
+// of the line. `input`'s sibling context is then the line's own root object, which redactObject
+// hands down as `parent` to the root's direct children — so redact.ts needs no change of its own,
+// and these pin that instead of assuming it.
+describe('redact — call-started tool input at the top level of the line', () => {
+  function callStartedLine(name: string, input: Record<string, unknown>) {
+    return { type: 'call-started', toolUseId: 'toolu_1', name, input };
+  }
+
+  it("redacts an MCP-minted call-started line's input parameter names", () => {
+    const line = callStartedLine('mcp__demo__create_thing', { repo_owner: 'x', issue_body: [{ id: 'y' }] });
+
+    const serialized = JSON.stringify(redact(line));
+
+    expect(serialized).not.toContain('repo_owner');
+    expect(serialized).not.toContain('issue_body');
+    expect(serialized).toMatch(/"Sample key \d+":"Sample text \d+"/);
+  });
+
+  it("keeps a built-in tool's call-started input parameter names literal", () => {
+    const result = redact(callStartedLine('Bash', { command: 'ls' }));
+
+    expect(Object.keys(result.input)).toEqual(['command']);
+    expect(result.input.command).toMatch(PLACEHOLDER);
+  });
+});
+
+const MCP_TOOL_NAME = 'mcp__acme__create_thing';
+const UNSEEN_LINE_KIND = 'future-call-kind';
+
+// Sibling top-level describe (not nested above): a tool call is recognised by its own `name`, never
+// by the `type` of the line that carries it. Claude Code keeps adding line kinds that mirror a call
+// (`tool_use` block, `call-started`, ...) and a `type` allowlist fails open on the first kind it has
+// not heard of — so none of these cases may depend on `type`. (How an unlisted name of any spelling
+// fails closed, and what a non-string name does, is unlistedToolInput.test.ts.)
+describe('redact — tool-call guards are judged from `name`, whatever the line type', () => {
+  /** A standalone line carrying a tool call's `name` + `input` at the top level; no `type` key at all when undefined. */
+  function standaloneCall(type: string | undefined, name: string, input: Record<string, unknown>) {
+    return { ...(type === undefined ? {} : { type }), name, input };
+  }
+
+  it.each(['text', UNSEEN_LINE_KIND, undefined])(
+    'redacts the input parameter names of an MCP-named line of type %j',
+    (type) => {
+      const line = standaloneCall(type, MCP_TOOL_NAME, { repo_owner: 'x', issue_body: [{ id: 'y' }] });
+
+      const serialized = JSON.stringify(redact(line));
+
+      expect(serialized).not.toContain('repo_owner');
+      expect(serialized).not.toContain('issue_body');
+      expect(serialized).toMatch(/"Sample key \d+":"Sample text \d+"/);
+    },
+  );
+
+  it('redacts the input parameter names of an MCP-named block nested in message.content[] whatever its type', () => {
+    const block = { type: 'text', name: MCP_TOOL_NAME, input: { repo_owner: 'x' } };
+
+    const serialized = JSON.stringify(redact({ type: 'assistant', message: { content: [block] } }));
+
+    expect(serialized).not.toContain('repo_owner');
+  });
+
+  it('redacts the input field names of a StructuredOutput line of a type nobody has seen yet', () => {
+    const line = standaloneCall(UNSEEN_LINE_KIND, 'StructuredOutput', { someProjectField: 'x' });
+
+    expect(JSON.stringify(redact(line))).not.toContain('someProjectField');
+  });
+
+  it("keeps a built-in tool's input parameter names literal whatever the line type", () => {
+    const result = redact(standaloneCall(UNSEEN_LINE_KIND, 'Bash', { command: 'ls' }));
+
+    expect(Object.keys(result.input)).toEqual(['command']);
+    expect(result.input.command).toMatch(PLACEHOLDER);
+  });
+
+  it.each(['mcp_server', 'MCP__acme__tool'])(
+    'redacts the input names of a record whose name %j is not exactly a built-in tool name',
+    (name) => {
+      const keys = Object.keys(redact(standaloneCall(UNSEEN_LINE_KIND, name, { command: 'ls' })).input);
+
+      expect(keys).toHaveLength(1);
+      expect(keys[0]).toMatch(/^Sample key \d+$/);
+    },
+  );
+});
+
+// Sibling top-level describe (not nested above): `mcpMeta` is a top-level field of a `user` line
+// carrying an MCP tool result. Three children are documented (`_meta`, `structuredContent`,
+// `structuredContentOmitted`); any other child is whatever the MCP server returned, so its name
+// becomes a `Sample key N` and its value is replaced wholesale — never walked.
+describe('redact — the top-level mcpMeta only keeps its documented children', () => {
+  it('replaces a child that looks like a safe identifier with a Sample key and drops its whole subtree', () => {
+    const line = { type: 'user', mcpMeta: { resource_list: { items: [{ repo_owner: 'acme' }] } } };
+
+    expect(redact(line).mcpMeta).toEqual({ 'Sample key 1': 'Sample text 1' });
+  });
+
+  it('keeps all three documented children under their own names', () => {
+    const mcpMeta = { _meta: { traceId: 'x' }, structuredContent: { field: 1 }, structuredContentOmitted: true };
+
+    const result = redact({ type: 'user', mcpMeta });
+
+    expect(Object.keys(result.mcpMeta).sort()).toEqual(['_meta', 'structuredContent', 'structuredContentOmitted']);
+    expect(result.mcpMeta.structuredContentOmitted).toBe(true);
+  });
+
+  it('does not touch a nested object that merely happens to be called mcpMeta', () => {
+    const line = { type: 'user', message: { mcpMeta: { resource_list: 'x' } } };
+
+    expect(redact(line).message.mcpMeta.resource_list).toMatch(PLACEHOLDER);
+  });
+
+  it('applies the same rule to the elements of an array-valued mcpMeta', () => {
+    const line = { type: 'user', mcpMeta: [{ resource_list: 1, structuredContentOmitted: false }] };
+
+    expect(redact(line).mcpMeta).toEqual([{ 'Sample key 1': 'Sample text 1', structuredContentOmitted: false }]);
   });
 });

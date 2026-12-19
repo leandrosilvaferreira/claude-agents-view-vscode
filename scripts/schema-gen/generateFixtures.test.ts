@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { generateFixtures } from './generateFixtures';
+import { capArrayLengths, fixtureFilePath, generateFixtures, typeBucketKey } from './generateFixtures';
 import { WalkProgress } from './corpusWalker';
 
 const CORPUS_FILE = 'session.jsonl';
@@ -77,6 +77,16 @@ describe('generateFixtures', () => {
     expect(raw).toMatch(/Sample text \d+/);
   });
 
+  it('caps an array of 100 entries in a sampled line at 20 in the written fixture', async () => {
+    const entries = Array.from({ length: 100 }, (_, index) => `entry ${index}`);
+    writeLines(path.join(corpusRoot, CORPUS_FILE), [JSON.stringify({ type: 'user', message: { content: entries } })]);
+
+    const results = await generateFixtures(corpusRoot, outputDir);
+
+    const [line] = readFixtureLines(results[0].filePath);
+    expect(JSON.parse(line)).toHaveProperty('message.content.length', 20);
+  });
+
   it('writes fewer than 3 lines when the bucket has fewer', async () => {
     writeLines(path.join(corpusRoot, CORPUS_FILE), ['{"type":"summary","summary":"only one line here"}']);
 
@@ -111,6 +121,20 @@ describe('generateFixtures', () => {
     expect(results).toEqual([]);
   });
 
+  it('skips a line whose type or subtype would name a fixture file outside the output directory', async () => {
+    writeLines(path.join(corpusRoot, CORPUS_FILE), [
+      '{"type":"../escape"}',
+      '{"type":"ok","subtype":"../../x"}',
+      '{"type":"user"}',
+    ]);
+
+    const results = await generateFixtures(corpusRoot, outputDir);
+
+    expect(results.map((entry) => entry.bucketKey)).toEqual(['user']);
+    expect(fs.readdirSync(outputDir)).toEqual(['user.jsonl']);
+    expect(fs.readdirSync(scratchRoot).sort()).toEqual(['corpus', 'out']);
+  });
+
   it('forwards progress events to an onProgress callback, reaching the file total', async () => {
     writeLines(path.join(corpusRoot, CORPUS_FILE), ['{"type":"user"}', '{"type":"assistant"}']);
 
@@ -121,5 +145,120 @@ describe('generateFixtures', () => {
     const last = snapshots[snapshots.length - 1];
     expect(last.filesTotal).toBe(1);
     expect(last.filesProcessed).toBe(last.filesTotal);
+  });
+});
+
+// Sibling top-level describe: a pure helper needs none of the scratch-directory setup above, and
+// keeping it out of that describe keeps the latter under this repo's max-lines-per-function limit.
+describe('capArrayLengths', () => {
+  const range = (length: number): number[] => Array.from({ length }, (_, index) => index);
+
+  it('keeps an array of exactly maxItems entries whole', () => {
+    expect(capArrayLengths(range(20), 20)).toEqual(range(20));
+  });
+
+  it('trims an array one entry over maxItems to its first maxItems entries', () => {
+    expect(capArrayLengths(range(21), 20)).toEqual(range(20));
+  });
+
+  it('trims arrays nested in objects, in arrays of arrays and in objects inside arrays', () => {
+    const value = {
+      outer: { list: [1, 2, 3] },
+      matrix: [
+        [1, 2, 3],
+        [4, 5, 6],
+        [7, 8, 9],
+      ],
+      records: [{ tags: ['a', 'b', 'c'] }],
+    };
+
+    expect(capArrayLengths(value, 2)).toEqual({
+      outer: { list: [1, 2] },
+      matrix: [
+        [1, 2],
+        [4, 5],
+      ],
+      records: [{ tags: ['a', 'b'] }],
+    });
+  });
+
+  it('does not mutate its input', () => {
+    const input = { list: range(5), nested: { matrix: [range(5)] } };
+    const snapshot = structuredClone(input);
+
+    capArrayLengths(input, 2);
+
+    expect(input).toEqual(snapshot);
+  });
+
+  it.each([null, 42, 'plain text', true])('returns %j as it is', (value) => {
+    expect(capArrayLengths(value, 20)).toBe(value);
+  });
+
+  it('preserves object key order', () => {
+    const value = { zeta: 1, alpha: range(3), nested: { mid: 1, beta: 2 } };
+
+    expect(JSON.stringify(capArrayLengths(value, 2))).toBe('{"zeta":1,"alpha":[0,1],"nested":{"mid":1,"beta":2}}');
+  });
+
+  // JSON.parse yields `__proto__` as an own key; a plain `result[key] = ...` accumulator would
+  // fire Object.prototype's setter instead and silently drop the entry (same trap redact.ts guards).
+  it('keeps a "__proto__" key as an own property', () => {
+    const value: unknown = JSON.parse('{"__proto__":[1,2,3]}');
+
+    expect(JSON.stringify(capArrayLengths(value, 2))).toBe('{"__proto__":[1,2]}');
+  });
+});
+
+// A bucket key becomes a file name in a committed directory: only a short token that starts with a
+// letter and holds letters, digits, `_`, `-` and the `:` joining type and subtype is a safe one.
+describe('typeBucketKey', () => {
+  it.each([
+    [{ type: 'user' }, 'user'],
+    [{ type: 'file-history-snapshot' }, 'file-history-snapshot'],
+    [{ type: 'system', subtype: 'api_error' }, 'system:api_error'],
+    [{ type: 'a'.repeat(64) }, 'a'.repeat(64)],
+  ])('keeps %j as a bucket key', (line, expected) => {
+    expect(typeBucketKey(line)).toBe(expected);
+  });
+
+  it.each([
+    { type: '../escape' },
+    { type: 'ok', subtype: '../../x' },
+    { type: 'ok', subtype: 'a/b' },
+    { type: 'a\\b' },
+    { type: '1st' },
+    { type: '.hidden' },
+    { type: 'dot.ed' },
+    { type: 'with space' },
+    { type: 'user\n' },
+    { type: 'a\u0000b' },
+    { type: 'a'.repeat(65) },
+    // Each half is short; it is the joined `type:subtype` key that is 81 characters long.
+    { type: 'a'.repeat(40), subtype: 'b'.repeat(40) },
+  ])('rejects %j as a bucket key', (line) => {
+    expect(typeBucketKey(line)).toBeUndefined();
+  });
+});
+
+// Second barrier behind typeBucketKey: even a key that slipped through must not name a file outside.
+describe('fixtureFilePath', () => {
+  const outputDir = path.resolve('fixtures-out');
+
+  it.each([
+    ['user', path.join(outputDir, 'user.jsonl')],
+    ['system:api_error', path.join(outputDir, 'system-api_error.jsonl')],
+  ])('maps bucket key %s to a file inside the output directory', (bucketKey, expected) => {
+    expect(fixtureFilePath(outputDir, bucketKey)).toBe(expected);
+  });
+
+  it.each([
+    '../escape',
+    'sub/../../escape',
+    // Resolves to `<outputDir>-evil/x.jsonl`: shares the directory's name as a prefix, so only the
+    // trailing separator in the comparison tells it apart from a file inside.
+    '../fixtures-out-evil/x',
+  ])('refuses bucket key %s, whose file would land outside the output directory', (bucketKey) => {
+    expect(fixtureFilePath(outputDir, bucketKey)).toBeUndefined();
   });
 });

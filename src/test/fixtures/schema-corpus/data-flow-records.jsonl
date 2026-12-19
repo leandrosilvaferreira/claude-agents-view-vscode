@@ -1,0 +1,3 @@
+{"type":"data-flow-records","v":0,"sessionId":"Sample text 1","records":[{"tool_name":"Sample text 2","event_id":"Sample text 3","plugin_id":"Sample text 4"},{"tool_name":"Sample text 5","event_id":"Sample text 6","plugin_id":"Sample text 7"},{"tool_name":"Sample text 8","event_id":"Sample text 9","plugin_id":"Sample text 10"},{"tool_name":"Sample text 11","event_id":"Sample text 12","plugin_id":"Sample text 13"},{"tool_name":"Sample text 14","event_id":"Sample text 15","plugin_id":"Sample text 16"}],"snapshot":true}
+{"type":"data-flow-records","v":0,"sessionId":"Sample text 1","records":[{"response_id":"Sample text 2"}]}
+{"type":"data-flow-records","v":0,"sessionId":"Sample text 1","records":[{"response_id":"Sample text 2","listed":["Sample text 3"]}]}

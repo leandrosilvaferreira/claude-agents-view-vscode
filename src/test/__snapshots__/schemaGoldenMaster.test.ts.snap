@@ -92,6 +92,24 @@ exports[`Schema golden master (schema-corpus fixtures) > api-request-blob: LogPa
 
 exports[`Schema golden master (schema-corpus fixtures) > api-request-blob: detectSubagents() runs against every sample line without throwing 1`] = `[]`;
 
+exports[`Schema golden master (schema-corpus fixtures) > api-request-route: LogParser.parse() produces a stable session shape 1`] = `
+{
+  "gitBranch": "unknown",
+  "id": "api-request-route",
+  "lastInteractionTime": "<timestamp-normalized-for-determinism>",
+  "logFilePath": "<fixture-path-normalized-for-portability>",
+  "nameFromPrompt": false,
+  "projectHash": "api-request-route.jsonl",
+  "projectName": "api-request-route.jsonl",
+  "projectPath": "api-request-route.jsonl",
+  "status": "stopped",
+  "subagents": [],
+  "type": "claude-code",
+}
+`;
+
+exports[`Schema golden master (schema-corpus fixtures) > api-request-route: detectSubagents() runs against every sample line without throwing 1`] = `[]`;
+
 exports[`Schema golden master (schema-corpus fixtures) > api-request-shape: LogParser.parse() produces a stable session shape 1`] = `
 {
   "claudeVersion": "Sample text 4",
@@ -149,25 +167,25 @@ exports[`Schema golden master (schema-corpus fixtures) > artifact-comment-monito
 
 exports[`Schema golden master (schema-corpus fixtures) > assistant: LogParser.parse() produces a stable session shape 1`] = `
 {
-  "claudeVersion": "Sample text 14",
-  "entrypoint": "Sample text 11",
-  "gitBranch": "Sample text 15",
+  "claudeVersion": "Sample text 26",
+  "entrypoint": "Sample text 23",
+  "gitBranch": "Sample text 27",
   "id": "assistant",
   "knownProjectDirs": [
-    "Sample-text-17",
-    "Sample-text-12",
+    "Sample-text-22",
+    "Sample-text-24",
   ],
-  "lastEntryIsApiError": true,
+  "lastEntryIsApiError": false,
   "lastEntryIsInterruption": false,
   "lastEntryIsThinking": false,
   "lastEntryType": "assistant",
   "lastInteractionTime": "<timestamp-normalized-for-determinism>",
   "logFilePath": "<fixture-path-normalized-for-portability>",
-  "model": "Sample text 5",
+  "model": "Sample text 2",
   "nameFromPrompt": false,
   "projectHash": "assistant.jsonl",
-  "projectName": "Sample text 12",
-  "projectPath": "Sample text 12",
+  "projectName": "Sample text 24",
+  "projectPath": "Sample text 24",
   "shutdownRecorded": false,
   "status": "stopped",
   "subagents": [],
@@ -203,7 +221,7 @@ exports[`Schema golden master (schema-corpus fixtures) > attachment: LogParser.p
   "id": "attachment",
   "knownProjectDirs": [
     "Sample-text-10",
-    "Sample-text-14",
+    "Sample-text-15",
     "Sample-text-11",
   ],
   "lastInteractionTime": "<timestamp-normalized-for-determinism>",
@@ -237,6 +255,24 @@ exports[`Schema golden master (schema-corpus fixtures) > bridge-session: LogPars
 `;
 
 exports[`Schema golden master (schema-corpus fixtures) > bridge-session: detectSubagents() runs against every sample line without throwing 1`] = `[]`;
+
+exports[`Schema golden master (schema-corpus fixtures) > call-started: LogParser.parse() produces a stable session shape 1`] = `
+{
+  "gitBranch": "unknown",
+  "id": "call-started",
+  "lastInteractionTime": "<timestamp-normalized-for-determinism>",
+  "logFilePath": "<fixture-path-normalized-for-portability>",
+  "nameFromPrompt": false,
+  "projectHash": "call-started.jsonl",
+  "projectName": "call-started.jsonl",
+  "projectPath": "call-started.jsonl",
+  "status": "stopped",
+  "subagents": [],
+  "type": "claude-code",
+}
+`;
+
+exports[`Schema golden master (schema-corpus fixtures) > call-started: detectSubagents() runs against every sample line without throwing 1`] = `[]`;
 
 exports[`Schema golden master (schema-corpus fixtures) > cost-state: LogParser.parse() produces a stable session shape 1`] = `
 {
@@ -276,6 +312,78 @@ exports[`Schema golden master (schema-corpus fixtures) > custom-title: LogParser
 `;
 
 exports[`Schema golden master (schema-corpus fixtures) > custom-title: detectSubagents() runs against every sample line without throwing 1`] = `[]`;
+
+exports[`Schema golden master (schema-corpus fixtures) > data-flow-incomplete: LogParser.parse() produces a stable session shape 1`] = `
+{
+  "gitBranch": "unknown",
+  "id": "data-flow-incomplete",
+  "lastInteractionTime": "<timestamp-normalized-for-determinism>",
+  "logFilePath": "<fixture-path-normalized-for-portability>",
+  "nameFromPrompt": false,
+  "projectHash": "data-flow-incomplete.jsonl",
+  "projectName": "data-flow-incomplete.jsonl",
+  "projectPath": "data-flow-incomplete.jsonl",
+  "status": "stopped",
+  "subagents": [],
+  "type": "claude-code",
+}
+`;
+
+exports[`Schema golden master (schema-corpus fixtures) > data-flow-incomplete: detectSubagents() runs against every sample line without throwing 1`] = `[]`;
+
+exports[`Schema golden master (schema-corpus fixtures) > data-flow-records: LogParser.parse() produces a stable session shape 1`] = `
+{
+  "gitBranch": "unknown",
+  "id": "data-flow-records",
+  "lastInteractionTime": "<timestamp-normalized-for-determinism>",
+  "logFilePath": "<fixture-path-normalized-for-portability>",
+  "nameFromPrompt": false,
+  "projectHash": "data-flow-records.jsonl",
+  "projectName": "data-flow-records.jsonl",
+  "projectPath": "data-flow-records.jsonl",
+  "status": "stopped",
+  "subagents": [],
+  "type": "claude-code",
+}
+`;
+
+exports[`Schema golden master (schema-corpus fixtures) > data-flow-records: detectSubagents() runs against every sample line without throwing 1`] = `[]`;
+
+exports[`Schema golden master (schema-corpus fixtures) > denial-counts: LogParser.parse() produces a stable session shape 1`] = `
+{
+  "gitBranch": "unknown",
+  "id": "denial-counts",
+  "lastInteractionTime": "<timestamp-normalized-for-determinism>",
+  "logFilePath": "<fixture-path-normalized-for-portability>",
+  "nameFromPrompt": false,
+  "projectHash": "denial-counts.jsonl",
+  "projectName": "denial-counts.jsonl",
+  "projectPath": "denial-counts.jsonl",
+  "status": "stopped",
+  "subagents": [],
+  "type": "claude-code",
+}
+`;
+
+exports[`Schema golden master (schema-corpus fixtures) > denial-counts: detectSubagents() runs against every sample line without throwing 1`] = `[]`;
+
+exports[`Schema golden master (schema-corpus fixtures) > derived-from: LogParser.parse() produces a stable session shape 1`] = `
+{
+  "gitBranch": "unknown",
+  "id": "derived-from",
+  "lastInteractionTime": "<timestamp-normalized-for-determinism>",
+  "logFilePath": "<fixture-path-normalized-for-portability>",
+  "nameFromPrompt": false,
+  "projectHash": "derived-from.jsonl",
+  "projectName": "derived-from.jsonl",
+  "projectPath": "derived-from.jsonl",
+  "status": "stopped",
+  "subagents": [],
+  "type": "claude-code",
+}
+`;
+
+exports[`Schema golden master (schema-corpus fixtures) > derived-from: detectSubagents() runs against every sample line without throwing 1`] = `[]`;
 
 exports[`Schema golden master (schema-corpus fixtures) > file-history-delta: LogParser.parse() produces a stable session shape 1`] = `
 {
@@ -439,6 +547,42 @@ exports[`Schema golden master (schema-corpus fixtures) > relocated: LogParser.pa
 
 exports[`Schema golden master (schema-corpus fixtures) > relocated: detectSubagents() runs against every sample line without throwing 1`] = `[]`;
 
+exports[`Schema golden master (schema-corpus fixtures) > repl-mode: LogParser.parse() produces a stable session shape 1`] = `
+{
+  "gitBranch": "unknown",
+  "id": "repl-mode",
+  "lastInteractionTime": "<timestamp-normalized-for-determinism>",
+  "logFilePath": "<fixture-path-normalized-for-portability>",
+  "nameFromPrompt": false,
+  "projectHash": "repl-mode.jsonl",
+  "projectName": "repl-mode.jsonl",
+  "projectPath": "repl-mode.jsonl",
+  "status": "stopped",
+  "subagents": [],
+  "type": "claude-code",
+}
+`;
+
+exports[`Schema golden master (schema-corpus fixtures) > repl-mode: detectSubagents() runs against every sample line without throwing 1`] = `[]`;
+
+exports[`Schema golden master (schema-corpus fixtures) > session-owner: LogParser.parse() produces a stable session shape 1`] = `
+{
+  "gitBranch": "unknown",
+  "id": "session-owner",
+  "lastInteractionTime": "<timestamp-normalized-for-determinism>",
+  "logFilePath": "<fixture-path-normalized-for-portability>",
+  "nameFromPrompt": false,
+  "projectHash": "session-owner.jsonl",
+  "projectName": "session-owner.jsonl",
+  "projectPath": "session-owner.jsonl",
+  "status": "stopped",
+  "subagents": [],
+  "type": "claude-code",
+}
+`;
+
+exports[`Schema golden master (schema-corpus fixtures) > session-owner: detectSubagents() runs against every sample line without throwing 1`] = `[]`;
+
 exports[`Schema golden master (schema-corpus fixtures) > system-agents_killed: LogParser.parse() produces a stable session shape 1`] = `
 {
   "claudeVersion": "Sample text 8",
@@ -464,20 +608,20 @@ exports[`Schema golden master (schema-corpus fixtures) > system-agents_killed: d
 
 exports[`Schema golden master (schema-corpus fixtures) > system-api_error: LogParser.parse() produces a stable session shape 1`] = `
 {
-  "claudeVersion": "Sample text 14",
-  "entrypoint": "Sample text 11",
-  "gitBranch": "Sample text 15",
+  "claudeVersion": "Sample text 13",
+  "entrypoint": "Sample text 10",
+  "gitBranch": "Sample text 14",
   "id": "system-api_error",
   "knownProjectDirs": [
-    "Sample-text-12",
+    "Sample-text-11",
   ],
   "lastEntryIsApiError": true,
   "lastInteractionTime": "<timestamp-normalized-for-determinism>",
   "logFilePath": "<fixture-path-normalized-for-portability>",
   "nameFromPrompt": false,
   "projectHash": "system-api_error.jsonl",
-  "projectName": "Sample text 12",
-  "projectPath": "Sample text 12",
+  "projectName": "Sample text 11",
+  "projectPath": "Sample text 11",
   "status": "stopped",
   "subagents": [],
   "type": "claude-code",
@@ -515,8 +659,10 @@ exports[`Schema golden master (schema-corpus fixtures) > system-compact_boundary
   "entrypoint": "Sample text 60",
   "gitBranch": "Sample text 64",
   "id": "system-compact_boundary",
+  "isSidechain": true,
   "knownProjectDirs": [
-    "Sample-text-46",
+    "Sample-text-40",
+    "Sample-text-41",
     "Sample-text-61",
   ],
   "lastInteractionTime": "<timestamp-normalized-for-determinism>",
@@ -558,20 +704,19 @@ exports[`Schema golden master (schema-corpus fixtures) > system-informational: d
 
 exports[`Schema golden master (schema-corpus fixtures) > system-local_command: LogParser.parse() produces a stable session shape 1`] = `
 {
-  "claudeVersion": "Sample text 10",
-  "entrypoint": "Sample text 7",
-  "gitBranch": "Sample text 11",
+  "claudeVersion": "Sample text 11",
+  "entrypoint": "Sample text 8",
+  "gitBranch": "Sample text 12",
   "id": "system-local_command",
   "knownProjectDirs": [
-    "Sample-text-10",
-    "Sample-text-8",
+    "Sample-text-9",
   ],
   "lastInteractionTime": "<timestamp-normalized-for-determinism>",
   "logFilePath": "<fixture-path-normalized-for-portability>",
   "nameFromPrompt": false,
   "projectHash": "system-local_command.jsonl",
-  "projectName": "Sample text 8",
-  "projectPath": "Sample text 8",
+  "projectName": "Sample text 9",
+  "projectPath": "Sample text 9",
   "status": "stopped",
   "subagents": [],
   "type": "claude-code",
@@ -606,19 +751,19 @@ exports[`Schema golden master (schema-corpus fixtures) > system-model_refusal_fa
 
 exports[`Schema golden master (schema-corpus fixtures) > system-stop_hook_summary: LogParser.parse() produces a stable session shape 1`] = `
 {
-  "claudeVersion": "Sample text 16",
-  "entrypoint": "Sample text 13",
-  "gitBranch": "Sample text 17",
+  "claudeVersion": "Sample text 12",
+  "entrypoint": "Sample text 9",
+  "gitBranch": "Sample text 13",
   "id": "system-stop_hook_summary",
   "knownProjectDirs": [
-    "Sample-text-14",
+    "Sample-text-10",
   ],
   "lastInteractionTime": "<timestamp-normalized-for-determinism>",
   "logFilePath": "<fixture-path-normalized-for-portability>",
   "nameFromPrompt": false,
   "projectHash": "system-stop_hook_summary.jsonl",
-  "projectName": "Sample text 14",
-  "projectPath": "Sample text 14",
+  "projectName": "Sample text 10",
+  "projectPath": "Sample text 10",
   "status": "stopped",
   "subagents": [],
   "type": "claude-code",
@@ -626,6 +771,29 @@ exports[`Schema golden master (schema-corpus fixtures) > system-stop_hook_summar
 `;
 
 exports[`Schema golden master (schema-corpus fixtures) > system-stop_hook_summary: detectSubagents() runs against every sample line without throwing 1`] = `[]`;
+
+exports[`Schema golden master (schema-corpus fixtures) > system-subagent_file_changes: LogParser.parse() produces a stable session shape 1`] = `
+{
+  "claudeVersion": "Sample text 8",
+  "entrypoint": "Sample text 5",
+  "gitBranch": "Sample text 9",
+  "id": "system-subagent_file_changes",
+  "knownProjectDirs": [
+    "Sample-text-6",
+  ],
+  "lastInteractionTime": "<timestamp-normalized-for-determinism>",
+  "logFilePath": "<fixture-path-normalized-for-portability>",
+  "nameFromPrompt": false,
+  "projectHash": "system-subagent_file_changes.jsonl",
+  "projectName": "Sample text 6",
+  "projectPath": "Sample text 6",
+  "status": "stopped",
+  "subagents": [],
+  "type": "claude-code",
+}
+`;
+
+exports[`Schema golden master (schema-corpus fixtures) > system-subagent_file_changes: detectSubagents() runs against every sample line without throwing 1`] = `[]`;
 
 exports[`Schema golden master (schema-corpus fixtures) > system-turn_duration: LogParser.parse() produces a stable session shape 1`] = `
 {
@@ -650,16 +818,33 @@ exports[`Schema golden master (schema-corpus fixtures) > system-turn_duration: L
 
 exports[`Schema golden master (schema-corpus fixtures) > system-turn_duration: detectSubagents() runs against every sample line without throwing 1`] = `[]`;
 
+exports[`Schema golden master (schema-corpus fixtures) > tools-used: LogParser.parse() produces a stable session shape 1`] = `
+{
+  "gitBranch": "unknown",
+  "id": "tools-used",
+  "lastInteractionTime": "<timestamp-normalized-for-determinism>",
+  "logFilePath": "<fixture-path-normalized-for-portability>",
+  "nameFromPrompt": false,
+  "projectHash": "tools-used.jsonl",
+  "projectName": "tools-used.jsonl",
+  "projectPath": "tools-used.jsonl",
+  "status": "stopped",
+  "subagents": [],
+  "type": "claude-code",
+}
+`;
+
+exports[`Schema golden master (schema-corpus fixtures) > tools-used: detectSubagents() runs against every sample line without throwing 1`] = `[]`;
+
 exports[`Schema golden master (schema-corpus fixtures) > user: LogParser.parse() produces a stable session shape 1`] = `
 {
-  "claudeVersion": "Sample text 16",
-  "entrypoint": "Sample text 13",
-  "gitBranch": "Sample text 17",
+  "claudeVersion": "Sample text 17",
+  "entrypoint": "Sample text 14",
+  "gitBranch": "Sample text 18",
   "id": "user",
   "knownProjectDirs": [
     "Sample-text-13",
-    "Sample-text-10",
-    "Sample-text-14",
+    "Sample-text-15",
   ],
   "lastEntryIsApiError": false,
   "lastEntryIsInterruption": false,
@@ -669,8 +854,8 @@ exports[`Schema golden master (schema-corpus fixtures) > user: LogParser.parse()
   "logFilePath": "<fixture-path-normalized-for-portability>",
   "nameFromPrompt": true,
   "projectHash": "user.jsonl",
-  "projectName": "Sample text 14",
-  "projectPath": "Sample text 14",
+  "projectName": "Sample text 15",
+  "projectPath": "Sample text 15",
   "sessionTitle": "Sample text 3",
   "shutdownRecorded": false,
   "status": "stopped",

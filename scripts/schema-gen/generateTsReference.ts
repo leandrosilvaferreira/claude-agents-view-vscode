@@ -136,7 +136,7 @@ function renderHeader(model: SchemaObservationModel): string {
     ' * Rendered from scripts/schema-gen/schema-observations.json by generateTsReference.ts (T9,',
     ' * see transcript-schema-gen.md). Each interface below is one observed transcript `type` (or',
     ' * `type:subtype`) bucket; each property is the exact dotted field path recorded by',
-    ' * schemaAggregator.ts (`[]` marks a collapsed array segment), typed as the union of JS',
+    ' * fieldWalker.ts (`[]` marks a collapsed array segment), typed as the union of JS',
     ' * `typeof` values actually observed. A trailing `?` plus a presence-count comment means the',
     ' * field was not present on every sampled line of that bucket.',
     ' */',

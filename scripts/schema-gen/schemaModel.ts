@@ -145,7 +145,7 @@ function mergeTypeUnion(a: string[], b: string[]): string[] {
 }
 
 /** Sums `presentCount` across two *different lines'* sightings of the same field path — the
- * cross-line counterpart of schemaAggregator.ts's own `combineSameLineFieldObservations`
+ * cross-line counterpart of fieldWalker.ts's own `combineSameLineFieldObservations`
  * (which keeps `presentCount` at 1 for multiple sightings within one line). Exported so
  * schemaAggregator.ts's per-bucket accumulator can reuse this exact merge rule instead of
  * duplicating it. */
@@ -163,7 +163,7 @@ function mergeFields(
   incoming: Record<string, FieldObservation>,
 ): Record<string, FieldObservation> {
   // Map, not a plain-object accumulator: `fieldPath` is a dotted field-path segment built
-  // from a transcript's own key text (schemaAggregator.ts), so it must never be trusted to
+  // from a transcript's own key text (fieldWalker.ts), so it must never be trusted to
   // avoid colliding with an inherited Object.prototype member name (`toString`,
   // `constructor`, ...). A plain `{}` accumulator using `fieldPath in base` would misread
   // that as "already present" via the prototype chain even when `fieldPath` was never

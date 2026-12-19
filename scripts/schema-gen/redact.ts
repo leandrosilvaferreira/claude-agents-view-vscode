@@ -36,28 +36,28 @@
  *
  * The same "walk everything" reasoning has a blind spot from the other direction: an object *key*
  * can itself be free text (e.g. `toolUseResult.answers`, the `AskUserQuestion` tool's answer map,
- * keyed by the literal question). `redactObject` below checks every key with `isSchemaLikeKey`
- * (keySafety.ts) before keeping it literally; a content-derived key is replaced with its own
+ * keyed by the literal question). `redactObject` below asks `collapsesChildKey` (keySafety.ts)
+ * about every key before keeping it literally; a content-derived key is replaced with its own
  * `Sample key N` placeholder (a counter kept separate from the value counter's `Sample text N`,
  * so neither numbering leaks anything about the other), and its whole value is replaced wholesale
  * rather than walked — nothing under an unsafe key can be assumed to be normal structure.
- * `isSchemaLikeKey` only judges a key by its own shape, though, which a short, punctuation-free
- * real value (a tracked filename, a bare-word answer label) can pass without actually being a
- * safe field name — so for the known dynamic-key-map/opaque container fields
- * (`KNOWN_DYNAMIC_KEY_CONTAINERS`/`OPAQUE_KEY_CONTAINERS`, keySafety.ts) and for an MCP tool_use
- * block's `input` field (`isMcpToolUseInputKey`), every child key is forced unsafe regardless of
- * shape (the `forceDynamicKey` parameter below), not just the ones that fail the regex. The MCP
- * case is context-dependent (it needs the sibling `type`/`name` fields, not just the key), so
- * `redactObject`'s loop computes it per-key from the object it's currently iterating (`obj`)
- * before recursing, rather than `redactValue` re-deriving it from `key` alone.
+ * A key's own shape is not the whole story, though: a short, punctuation-free real value (a
+ * tracked filename, a bare-word answer label) passes the identifier check without being a safe
+ * field name — so for the known dynamic-key-map/opaque container fields
+ * (`KNOWN_DYNAMIC_KEY_CONTAINERS`/`OPAQUE_KEY_CONTAINERS`) and for a tool call's `input` field
+ * unless it belongs to a listed built-in tool
+ * (`isUnlistedToolInputKey`/`isStructuredOutputPayloadKey`), every child key is forced unsafe
+ * regardless of shape. That decision is `hasOpaqueChildren` in keySafety.ts — the same function
+ * the schema walker (fieldWalker.ts) calls, so the public fixtures and the schema can't disagree
+ * about a key (guardParity.test.ts pins that); this file only tracks where it is (`KeyContext`
+ * below). The tool-call case is judged from the sibling `name`, whatever the line's `type`, so it
+ * reads the `parent` object each key travels with. The top-level `mcpMeta` of a `user` line is
+ * the one documented field with a partial rule: its documented children
+ * (`MCP_META_KNOWN_CHILDREN`) keep their names, and every other child is third-party, so it is
+ * replaced like an unsafe key — a `Sample key N` placeholder, its value replaced wholesale.
  */
 
-import {
-  isKnownDynamicKeyContainer,
-  isMcpToolUseInputKey,
-  isSchemaLikeKey,
-  isStructuredOutputPayloadKey,
-} from './keySafety';
+import { ChildKeyPosition, collapsesChildKey, hasOpaqueChildren, MCP_META_FIELD } from './keySafety';
 
 /** Key names whose string value is a known closed set (not free text) — see
  * CLOSED_VOCABULARY_VALUE below: the key alone isn't enough, the value must also look like an
@@ -102,34 +102,23 @@ interface RedactionCounters {
 
 /**
  * `key` and `parent` travel together through recursion: whether a value's own children must be
- * forced unsafe can depend on a SIBLING field's value (an MCP tool_use block's `input` —
- * isMcpToolUseInputKey in keySafety.ts), not just on `key`'s own name. `parent` is the object
- * `key` was read from — `undefined` for the top-level call and for array elements (an array has
- * no sibling keys to consult). `depth` counts how many object levels below the line's own root
- * this value sits — 0 for the root call, 1 for the root's own direct children, 2+ for anything
- * nested further — so `redactScalar` can tell a top-level `created` (the only one the extension's
- * parser ever reads) apart from the same key name echoed inside nested third-party tool output
- * (see NUMERIC_ALLOWLISTED_KEYS above). Grouped into one object for the same max-params reason as
- * RedactionCounters.
+ * forced unsafe can depend on a SIBLING field's value (a tool call's `input`, judged from its
+ * sibling `name` — isUnlistedToolInputKey in keySafety.ts), not just on `key`'s own name. `parent`
+ * is the object `key` was read from — `undefined` only for the top-level call. An array element
+ * keeps the whole context of the array field it sits in, because `redactValue` forwards it
+ * unchanged through arrays: that is what keeps an array of maps under an opaque container, or an
+ * array-valued `mcpMeta`, covered by the same verdict as its object form. `depth` counts how many
+ * object levels below the line's own root this value sits — 0 for the root call, 1 for the
+ * root's own direct children, 2+ for anything nested further — so `redactScalar` can tell a
+ * top-level `created` (the only one the extension's parser ever reads) apart from the same key
+ * name echoed inside nested third-party tool output (see NUMERIC_ALLOWLISTED_KEYS above), and
+ * `redactObject` can tell the line's own top-level `mcpMeta` apart from a deeper object of the
+ * same name. Grouped into one object for the same max-params reason as RedactionCounters.
  */
 interface KeyContext {
   key: string | undefined;
   parent: Record<string, unknown> | undefined;
   depth: number;
-}
-
-/** True when the value at `ctx.key` must have ALL of its own children forced unsafe once
- * recursed into — a known dynamic-key/opaque container by name, or, by sibling context, an MCP
- * tool_use block's `input` or a structured-output payload (isStructuredOutputPayloadKey). */
-function isOpaqueChildKey(ctx: KeyContext): boolean {
-  if (ctx.key === undefined) {
-    return false;
-  }
-  return (
-    isKnownDynamicKeyContainer(ctx.key) ||
-    (ctx.parent !== undefined &&
-      (isMcpToolUseInputKey(ctx.parent, ctx.key) || isStructuredOutputPayloadKey(ctx.parent, ctx.key)))
-  );
 }
 
 /** Redacts a non-array, non-object leaf: numbers and strings default-deny (see the module
@@ -158,10 +147,9 @@ function redactValue(value: unknown, ctx: KeyContext, counters: RedactionCounter
     return value.map((item) => redactValue(item, ctx, counters));
   }
   if (isPlainObject(value)) {
-    // Known dynamic-key/opaque container, or an MCP tool_use block's `input` — every key inside
-    // `value` is unconditionally unsafe content, regardless of what an individual key looks like
-    // (Finding B: a short, punctuation-free real value like a tracked filename would otherwise
-    // pass isSchemaLikeKey and leak through).
+    // Whether ALL of this object's keys collapse (an opaque container, or a tool call's `input`
+    // judged from its sibling `name`) or only the undocumented `mcpMeta` ones, redactObject
+    // decides per key through keySafety.ts's shared verdict.
     return redactObject(value, counters, ctx);
   }
   return redactScalar(value, ctx, counters);
@@ -172,7 +160,16 @@ function redactObject(
   counters: RedactionCounters,
   ctx: KeyContext,
 ): Record<string, unknown> {
-  const forceDynamicKey = isOpaqueChildKey(ctx);
+  // Where this object sits, in the terms of keySafety.ts's shared per-key verdict: an opaque
+  // container (judged from its own key and the sibling fields of `ctx.parent`; the root call has
+  // no key), and the line's own top-level `mcpMeta` (depth 1 = a direct child of the line's root,
+  // so a deeper object that merely happens to be called `mcpMeta` is out of the rule). An array
+  // found directly inside either forwards this same ctx (see redactValue), so its object
+  // elements are covered too.
+  const position: ChildKeyPosition = {
+    forceDynamicKey: ctx.key !== undefined && hasOpaqueChildren(ctx.parent, ctx.key),
+    isMcpMetaRoot: ctx.key === MCP_META_FIELD && ctx.depth === 1,
+  };
   const childDepth = ctx.depth + 1;
   // Map, not a plain-object accumulator: `key` below is corpus-derived text, and
   // `result[key] = ...` on a plain `{}` is unsafe for `key === '__proto__'` specifically —
@@ -184,7 +181,7 @@ function redactObject(
   // `__proto__` entry always lands as a genuine own property (verified).
   const result = new Map<string, unknown>();
   for (const [key, value] of Object.entries(obj)) {
-    if (forceDynamicKey || !isSchemaLikeKey(key)) {
+    if (collapsesChildKey(key, position)) {
       result.set(`Sample key ${counters.nextKeyId()}`, `Sample text ${counters.nextId()}`);
       continue;
     }
