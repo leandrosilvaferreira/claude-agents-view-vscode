@@ -39,9 +39,10 @@ import { adoptCarriedOverSubagents } from './carriedOverSubagents';
  *    'working' when its own agent-<agentId>.jsonl shows it quietly resumed after its completion
  *    <task-notification> (see that file's own doc comment). Depends on step 1's `agentId`.
  * 3. adoptCarriedOverSubagents(session) lists the agents `/clear` moved into this session, which
- *    has no launch line for them (see that file). After step 2, whose re-wake check then covers the
- *    entries adopted on an earlier tick; before step 4, which returns early on an empty list, what
- *    a session holds right after a `/clear`.
+ *    has no launch line for them (see that file; a session's first read already does it, so that
+ *    its lines reach them). After step 2, whose re-wake check then covers the entries adopted
+ *    earlier; before step 4, which returns early on an empty list, what a session holds right after
+ *    a `/clear`.
  * 4. refreshNestedSubagents(session) attaches the grandchildren using the same `agentId`.
  *    See that function's own doc comment for why grandchild attachment runs on this cadence
  *    instead of on transcript parse to begin with.

@@ -1,7 +1,13 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { Session, SubAgent } from './types';
-import { SidecarMetadata, candidateMetadataDirs, isSidecarMarkedStopped, readAllSidecars } from './sidecarReader';
+import {
+  SidecarMetadata,
+  agentTranscriptPath,
+  candidateMetadataDirs,
+  isSidecarMarkedStopped,
+  readAllSidecars,
+} from './sidecarReader';
 import { IDLE_CEILING } from './sessionActivity';
 import { lastLineTime, mtimeOf } from './transcriptTail';
 import { logDebug } from './logger';
@@ -55,13 +61,38 @@ export function adoptCarriedOverSubagents(session: Session): void {
   for (const meta of readAllSidecars(dirs, session.id)) {
     if (!isUnlaunched(meta, known) || !wasMovedHere(meta, dirs, session.id)) continue;
     const sub = previous.get(meta.agentId) ?? toSubAgent(meta);
+    // The parser flags at the snapshot only what was listed then; this flags one adopted later. The
+    // flag is what keeps its own agents stopped (nestedSubagents.ts). A `false` set by a re-wake or
+    // a resume stands.
+    if (session.shutdownRecorded === true) sub.endedWithSession ??= true;
     sub.status = carriedOverStatus(session, meta.sidecarPath, sub);
-    // Read live, the parser flags it at the snapshot; a cold parse adopts it only afterwards. The
-    // flag is what keeps its own agents stopped (nestedSubagents.ts).
-    if (session.shutdownRecorded === true) sub.endedWithSession = true;
     adopted.push(sub);
   }
-  session.subagents = [...launched, ...adopted];
+  // Carried-over agents go first: they predate every launch here, and name lookups
+  // (findSubagentEntryByTarget) treat the last match as the newest.
+  session.subagents = [...adopted, ...launched];
+}
+
+/**
+ * A session's first read. Adoption needs the project directories that read finds, but a completion
+ * notice, a kill or the shutdown snapshot in that same range cannot reach an agent not listed yet
+ * (live, it is adopted first and those lines arrive later). So when something is adopted, the range
+ * is read again with only those entries listed. Returns `read`'s resume offset.
+ *
+ * The second read starts them as they were carried over, running, not as the adoption above judges
+ * them now: a mid-run SendMessage to one that has gone quiet since would read as a resume.
+ */
+export function readWithCarriedOver(session: Session, seenToolUseIds: Set<string>, read: () => number): number {
+  const resumeOffset = read();
+  adoptCarriedOverSubagents(session);
+  const adopted = session.subagents.filter((sub) => sub.carriedOver);
+  if (adopted.length === 0) {
+    return resumeOffset;
+  }
+  for (const sub of adopted) sub.status = 'working';
+  session.subagents = adopted;
+  seenToolUseIds.clear();
+  return read();
 }
 
 /** A level-1 sidecar that names no subagent this transcript launched. */
@@ -78,7 +109,7 @@ function isUnlaunched(meta: SidecarMetadata, known: Set<string | undefined>): me
  */
 function wasMovedHere(meta: CarriedOverSidecar, dirs: string[], sessionId: string): boolean {
   // Not cached: the transcript appears with the agent's first write after the move.
-  if (!fs.existsSync(meta.sidecarPath.replace(/\.meta\.json$/, '.jsonl'))) return false;
+  if (!fs.existsSync(agentTranscriptPath(meta.sidecarPath))) return false;
   let found = carriedOverBySidecar.get(meta.sidecarPath);
   if (found === undefined) {
     const transcript = `agent-${meta.agentId}.jsonl`;
@@ -112,14 +143,15 @@ function toSubAgent(meta: CarriedOverSidecar): SubAgent {
   };
 }
 
-/** Stopped as soon as something says so; otherwise working only while its transcript keeps a recent
- * line. */
+/** Stopped as soon as something says so (the shutdown snapshot until a re-wake or a resume
+ * overrides it); otherwise working only while its transcript keeps a recent line. */
 function carriedOverStatus(session: Session, sidecarPath: string, sub: SubAgent): SubAgent['status'] {
-  if (session.shutdownRecorded === true || isSidecarMarkedStopped(sidecarPath)) return 'stopped';
+  const endedWithSession = session.shutdownRecorded === true && sub.endedWithSession !== false;
+  if (endedWithSession || isSidecarMarkedStopped(sidecarPath)) return 'stopped';
   // The parser has heard of it in this transcript since (completion notice, kill, SendMessage
   // resume): that outranks the age of its last line, and subagentRewake.ts re-checks a stopped one.
   if (sub.stoppedAt !== undefined || sub.resumedAt !== undefined) return sub.status;
-  const transcript = sidecarPath.replace(/\.meta\.json$/, '.jsonl');
+  const transcript = agentTranscriptPath(sidecarPath);
   // No line is newer than the file's mtime, so a quiet transcript is not read at all.
   return isRecent(mtimeOf(transcript)) && isRecent(lastLineTime(transcript)) ? 'working' : 'stopped';
 }

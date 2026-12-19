@@ -10,6 +10,7 @@ import { LogEntry, isApiRequestBlob } from './transcriptEntry';
 import { trackTurnSignals, trackApiErrorSignal, trackShutdownSignal } from './turnSignals';
 import { CodexLogParser } from './codexLogParser';
 import { readLinesInChunks, READ_CHUNK_BYTES, MAX_LINE_BYTES } from './chunkedLineReader';
+import { readWithCarriedOver } from './carriedOverSubagents';
 
 // Re-exported so existing importers (e.g. subagentDetector) keep resolving LogEntry from here.
 export type { LogEntry } from './transcriptEntry';
@@ -85,14 +86,10 @@ export class LogParser {
       const { session, lastReadOffset, seenToolUseIds } = cacheEntry;
 
       if (fileSize > lastReadOffset) {
-        cacheEntry.lastReadOffset = this.parseNewLines({
-          filePath,
-          fileSize,
-          lastReadOffset,
-          session,
-          stats,
-          seenToolUseIds,
-        });
+        const read = (): number =>
+          this.parseNewLines({ filePath, fileSize, lastReadOffset, session, stats, seenToolUseIds });
+        // A session's first read can adopt carried-over agents, which must see its lines too.
+        cacheEntry.lastReadOffset = lastReadOffset === 0 ? readWithCarriedOver(session, seenToolUseIds, read) : read();
       }
 
       return session;

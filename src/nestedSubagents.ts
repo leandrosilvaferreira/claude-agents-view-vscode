@@ -1,6 +1,12 @@
 import * as fs from 'fs';
 import { Session, SubAgent } from './types';
-import { SidecarMetadata, candidateMetadataDirs, isSidecarMarkedStopped, readAllSidecars } from './sidecarReader';
+import {
+  SidecarMetadata,
+  agentTranscriptPath,
+  candidateMetadataDirs,
+  isSidecarMarkedStopped,
+  readAllSidecars,
+} from './sidecarReader';
 import { IDLE_CEILING, RECENT_WRITE } from './sessionActivity';
 
 /**
@@ -137,7 +143,8 @@ function toChildSubAgent(meta: SidecarMetadata): SubAgent {
  * just to get a status was evaluated and rejected as expensive for no real gain. So this is
  * mtime-based when the sidecar has no end flag (isSidecarMarkedStopped), and computed FRESH on
  * every call (never cached alongside the rest of a SidecarMetadata — see sidecarReader.ts's
- * directory cache — or it would go stale between cache refreshes).
+ * directory cache — or it would go stale between cache refreshes). The flag is read only when the
+ * mtime says 'working', so a quiet grandchild costs no sidecar read per tick.
  *
  * When the sibling `agent-<id>.jsonl` exists, its mtime is compared against IDLE_CEILING (30
  * min) — NOT the much shorter RECENT_WRITE (60s). A genuinely working grandchild can go minutes
@@ -155,20 +162,24 @@ function toChildSubAgent(meta: SidecarMetadata): SubAgent {
  * launched, transcript not flushed yet); past that with still no transcript, 'stopped'.
  */
 function computeChildStatus(meta: SidecarMetadata): 'working' | 'stopped' {
-  // The CLI's own end marker beats the mtime guess: without it a finished grandchild reads 'working' for IDLE_CEILING.
-  if (isSidecarMarkedStopped(meta.sidecarPath)) {
+  if (!wroteRecently(meta.sidecarPath)) {
     return 'stopped';
   }
-  const jsonlPath = meta.sidecarPath.replace(/\.meta\.json$/, '.jsonl');
+  // The CLI's own end marker beats the mtime guess: without it a finished grandchild reads 'working' for IDLE_CEILING.
+  return isSidecarMarkedStopped(meta.sidecarPath) ? 'stopped' : 'working';
+}
+
+/** The mtime guess described above. */
+function wroteRecently(sidecarPath: string): boolean {
   try {
-    const jsonlStats = fs.statSync(jsonlPath);
-    return Date.now() - jsonlStats.mtimeMs < IDLE_CEILING ? 'working' : 'stopped';
+    const jsonlStats = fs.statSync(agentTranscriptPath(sidecarPath));
+    return Date.now() - jsonlStats.mtimeMs < IDLE_CEILING;
   } catch {
     try {
-      const sidecarStats = fs.statSync(meta.sidecarPath);
-      return Date.now() - sidecarStats.mtimeMs < RECENT_WRITE ? 'working' : 'stopped';
+      const sidecarStats = fs.statSync(sidecarPath);
+      return Date.now() - sidecarStats.mtimeMs < RECENT_WRITE;
     } catch {
-      return 'stopped'; // Sidecar itself unreadable — nothing left to base 'working' on.
+      return false; // Sidecar itself unreadable — nothing left to base 'working' on.
     }
   }
 }

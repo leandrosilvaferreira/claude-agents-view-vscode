@@ -25,6 +25,12 @@ const userTurn = (content: string, ageMs: number) => ({
   message: { role: 'user', content },
 });
 
+const taskNotice = (launchId: string, agentId: string, status: string) =>
+  userTurn(
+    `<task-notification>\n<task-id>${agentId}</task-id>\n<tool-use-id>${launchId}</tool-use-id>\n<status>${status}</status>\n</task-notification>`,
+    0,
+  );
+
 let projects = '';
 let projectDir = '';
 
@@ -59,7 +65,7 @@ function newSession(lines: object[] = [userTurn('Sample text', 2 * MINUTE)]) {
   const append = (...more: object[]): void => {
     fs.appendFileSync(file, jsonLines(more));
   };
-  return { session: parse(), parse, append };
+  return { session: parse(), parse, append, file };
 }
 
 function adopted(): Session {
@@ -176,6 +182,7 @@ describe('adopting an agent `/clear` moved into a new session', () => {
     writeAgent(NEW);
     const { session } = newSession();
     session.type = 'antigravity';
+    session.subagents = []; // the parse above read it as Claude Code, and adopted
 
     adoptCarriedOverSubagents(session);
 
@@ -230,5 +237,90 @@ describe('a carried-over agent on the refresh tick', () => {
     append({ type: 'assistant', timestamp: ago(0), message: { role: 'assistant', content: [send] } });
     refreshSessionStatuses([parse()]);
     expect(session.subagents.map((s) => [s.id, s.status])).toEqual([['toolu_c3', 'working']]);
+  });
+
+  it('stays working when it outlives the shutdown snapshot', () => {
+    writeAgent(OLD);
+    writeAgent(NEW); // its last line is seconds old
+    const { session, file } = newSession([userTurn('Sample text', 10 * MINUTE), { type: 'cost-state' }]);
+    const snapshot = new Date(Date.now() - 5 * MINUTE);
+    fs.utimesSync(file, snapshot, snapshot); // the re-wake check dates the snapshot by this
+
+    refreshSessionStatuses([session]);
+    refreshSessionStatuses([session]);
+
+    expect(session.subagents.map((s) => [s.status, s.endedWithSession])).toEqual([['working', false]]);
+  });
+
+  it.each([
+    ['still running', {}],
+    ['finished', { finished: true }],
+  ])('lets a SendMessage by name reach the newer agent launched here (carried-over one %s)', (_label, flag) => {
+    writeAgent(OLD, { name: 'reviewer' });
+    writeAgent(NEW, { name: 'reviewer', ...flag });
+    const { session, parse, append } = newSession();
+    const tick = (): void => {
+      refreshSessionStatuses([parse()]);
+    };
+    tick();
+    const launch = { type: 'tool_use', id: 'toolu_c2', name: 'Agent', input: { name: 'reviewer' } };
+    const ack = { type: 'tool_result', tool_use_id: 'toolu_c2', content: 'x' };
+    append(
+      { type: 'assistant', timestamp: ago(0), message: { role: 'assistant', content: [launch] } },
+      {
+        type: 'user',
+        timestamp: ago(0),
+        message: { role: 'user', content: [ack] },
+        toolUseResult: { status: 'async_launched', agentId: 'a2' },
+      },
+      taskNotice('toolu_c2', 'a2', 'completed'),
+    );
+    tick();
+    const send = { type: 'tool_use', id: 'toolu_c3', name: 'SendMessage', input: { to: 'reviewer', message: 'x' } };
+    append({ type: 'assistant', timestamp: ago(0), message: { role: 'assistant', content: [send] } });
+    tick();
+
+    expect(session.subagents.map((s) => [s.id, s.agentId])).toEqual([
+      [LAUNCH, AGENT],
+      ['toolu_c3', 'a2'],
+    ]);
+  });
+});
+
+describe('a cold start on a session with a carried-over agent', () => {
+  const statuses = (session: Session) => session.subagents.map((s) => s.status);
+
+  it.each([
+    ['a `killed` notice', () => [taskNotice(LAUNCH, AGENT, 'killed')]],
+    ['agents_killed', () => [{ type: 'system', subtype: 'agents_killed', timestamp: ago(0) }]],
+    ['a shutdown and a resumed turn', () => [{ type: 'cost-state' }, userTurn('Sample text again', 0)]],
+  ])('reads %s as a live replay does', (_label, events) => {
+    writeAgent(OLD);
+    writeAgent(NEW); // no end flag, and a line young enough to read as running
+    const live = newSession();
+    refreshSessionStatuses([live.session]);
+    expect(statuses(live.session)).toEqual(['working']);
+    live.append(...events());
+    refreshSessionStatuses([live.parse()]);
+
+    const cold = newSession([userTurn('Sample text', 2 * MINUTE), ...events()]);
+    refreshSessionStatuses([cold.session]);
+
+    expect(statuses(live.session)).toEqual(['stopped']);
+    expect(statuses(cold.session)).toEqual(['stopped']);
+  });
+
+  it('does not take a mid-run SendMessage for a resume of an agent that went quiet since', () => {
+    writeAgent(OLD);
+    writeAgent(NEW, {}, { ageMs: 40 * MINUTE }); // no end flag: a killed agent gets none
+    const send = { type: 'tool_use', id: 'toolu_c3', name: 'SendMessage', input: { to: AGENT, message: 'x' } };
+    const { session } = newSession([
+      userTurn('Sample text', 50 * MINUTE),
+      { type: 'assistant', timestamp: ago(45 * MINUTE), message: { role: 'assistant', content: [send] } },
+    ]);
+
+    refreshSessionStatuses([session]);
+
+    expect(session.subagents.map((s) => [s.id, s.status])).toEqual([[LAUNCH, 'stopped']]);
   });
 });

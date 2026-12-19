@@ -404,12 +404,19 @@ describe('refreshNestedSubagents — sidecar end flag', () => {
       path.join(subagents, 'agent-child-1.meta.json'), // same name every time, like the CLI's rewrite
       raw,
     );
-    refreshNestedSubagents({
+    const session: Session = {
       id: sessionId,
-      logFilePath: path.join(dir, '-Users-dev-demo', `${sessionId}.jsonl`),
+      projectHash: '-Users-dev-demo',
       projectPath: '/Users/dev/demo',
+      projectName: 'demo',
+      gitBranch: 'main',
+      status: 'stopped',
+      lastInteractionTime: Date.now(),
       subagents: [parent],
-    } as unknown as Session);
+      logFilePath: path.join(dir, '-Users-dev-demo', `${sessionId}.jsonl`),
+      type: 'claude-code',
+    };
+    refreshNestedSubagents(session);
     return parent.children?.[0]?.status;
   }
 

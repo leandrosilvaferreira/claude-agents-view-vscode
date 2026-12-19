@@ -166,6 +166,11 @@ function readSidecarsInDirCached(subagentsDir: string): SidecarMetadata[] {
   return metas;
 }
 
+/** The agent's own transcript, `agent-<id>.jsonl`, written beside its sidecar. */
+export function agentTranscriptPath(sidecarPath: string): string {
+  return sidecarPath.replace(/\.meta\.json$/, '.jsonl');
+}
+
 /**
  * Whether Claude Code marked this agent as stopped. CLI 2.1.301+ rewrites the sidecar with `finished: true` (or
  * `stoppedByUser: true`) when the agent stops, and replaces it WITHOUT the flag when the agent is resumed or woken

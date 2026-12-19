@@ -29,7 +29,7 @@ export interface SubAgent {
   // 'stopped' off THIS flag, not off Session.shutdownRecorded — that latch self-clears the moment
   // the session is resumed, while the grandchildren still died with the old process.
   // subagentRewake.ts clears it when the subagent's own transcript shows a line written after the
-  // snapshot (it outlived it); carriedOverSubagents.ts sets it on the entries of a shut-down session.
+  // snapshot (it outlived it); carriedOverSubagents.ts sets it where still unset in a shut-down session.
   endedWithSession?: boolean;
   // Listed from a sidecar by carriedOverSubagents.ts: this transcript never launched it (`/clear`
   // moved a running agent here). Each refresh rebuilds these entries from the sidecars.
