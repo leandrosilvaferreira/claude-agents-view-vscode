@@ -88,8 +88,8 @@ export class LogParser {
       if (fileSize > lastReadOffset) {
         const read = (): number =>
           this.parseNewLines({ filePath, fileSize, lastReadOffset, session, stats, seenToolUseIds });
-        // A session's first read can adopt carried-over agents, which must see its lines too.
-        cacheEntry.lastReadOffset = lastReadOffset === 0 ? readWithCarriedOver(session, seenToolUseIds, read) : read();
+        // Carried-over agents have to be listed when the lines about them are read.
+        cacheEntry.lastReadOffset = readWithCarriedOver(cacheEntry, read);
       }
 
       return session;

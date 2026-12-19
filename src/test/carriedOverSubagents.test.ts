@@ -310,10 +310,40 @@ describe('a cold start on a session with a carried-over agent', () => {
     expect(statuses(cold.session)).toEqual(['stopped']);
   });
 
+  const send = { type: 'tool_use', id: 'toolu_c3', name: 'SendMessage', input: { to: AGENT, message: 'x' } };
+
+  it.each([
+    ['a `killed` notice', 5000, () => [taskNotice(LAUNCH, AGENT, 'killed')]],
+    [
+      'a mid-run SendMessage once it went quiet',
+      40 * MINUTE,
+      () => [{ type: 'assistant', timestamp: ago(0), message: { role: 'assistant', content: [send] } }],
+    ],
+  ])('reads %s the same when the agent writes its first line along with it', (_label, ageMs, events) => {
+    writeAgent(OLD);
+    writeAgent(NEW, {}, { ageMs });
+    const transcript = path.join(projectDir, NEW, 'subagents', `agent-${AGENT}.jsonl`);
+    const firstWrite = fs.readFileSync(transcript);
+    fs.rmSync(transcript); // busy in a tool call since `/clear`: nothing written here yet
+    const live = newSession();
+    refreshSessionStatuses([live.session]);
+    expect(live.session.subagents).toEqual([]);
+
+    fs.writeFileSync(transcript, firstWrite);
+    live.append(...events());
+    refreshSessionStatuses([live.parse()]);
+
+    const cold = newSession([userTurn('Sample text', 2 * MINUTE), ...events()]);
+    refreshSessionStatuses([cold.session]);
+
+    for (const { session } of [live, cold]) {
+      expect(session.subagents.map((s) => [s.id, s.status])).toEqual([[LAUNCH, 'stopped']]);
+    }
+  });
+
   it('does not take a mid-run SendMessage for a resume of an agent that went quiet since', () => {
     writeAgent(OLD);
     writeAgent(NEW, {}, { ageMs: 40 * MINUTE }); // no end flag: a killed agent gets none
-    const send = { type: 'tool_use', id: 'toolu_c3', name: 'SendMessage', input: { to: AGENT, message: 'x' } };
     const { session } = newSession([
       userTurn('Sample text', 50 * MINUTE),
       { type: 'assistant', timestamp: ago(45 * MINUTE), message: { role: 'assistant', content: [send] } },

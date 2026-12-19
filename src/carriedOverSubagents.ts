@@ -73,16 +73,41 @@ export function adoptCarriedOverSubagents(session: Session): void {
   session.subagents = [...adopted, ...launched];
 }
 
+/** LogParser's state for one transcript. */
+interface ParsedTranscript {
+  session: Session;
+  seenToolUseIds: Set<string>;
+  lastReadOffset: number;
+}
+
 /**
- * A session's first read. Adoption needs the project directories that read finds, but a completion
- * notice, a kill or the shutdown snapshot in that same range cannot reach an agent not listed yet
- * (live, it is adopted first and those lines arrive later). So when something is adopted, the range
- * is read again with only those entries listed. Returns `read`'s resume offset.
+ * One read of a transcript's new lines, with the carried-over agents listed for the lines about them
+ * to reach. Returns `read`'s resume offset.
  *
- * The second read starts them as they were carried over, running, not as the adoption above judges
- * them now: a mid-run SendMessage to one that has gone quiet since would read as a resume.
+ * A later read adopts first: a completion notice or a kill among the new lines must find its agent
+ * listed, even one whose first write landed in the same flush.
+ * The first read cannot, adoption needs the project directories that read finds. It adopts
+ * afterwards and, when something is adopted, reads the range again with only those entries listed.
+ *
+ * Either way an entry starts as it was carried over, running, not as the adoption judges it now: a
+ * mid-run SendMessage to one that has gone quiet since would read as a resume.
+ *
+ * KNOWN LIMIT: an agent whose first write beside its sidecar lands only after the line that stops it
+ * was read is listed without that stop: `working` until its end flag or IDLE_CEILING. Closing it
+ * means remembering the stops read for agents not listed yet.
  */
-export function readWithCarriedOver(session: Session, seenToolUseIds: Set<string>, read: () => number): number {
+export function readWithCarriedOver(
+  { session, seenToolUseIds, lastReadOffset }: ParsedTranscript,
+  read: () => number,
+): number {
+  if (lastReadOffset > 0) {
+    const listed = new Set(session.subagents);
+    adoptCarriedOverSubagents(session);
+    for (const sub of session.subagents) {
+      if (!listed.has(sub)) sub.status = 'working'; // only a carried-over one can be new here
+    }
+    return read();
+  }
   const resumeOffset = read();
   adoptCarriedOverSubagents(session);
   const adopted = session.subagents.filter((sub) => sub.carriedOver);
