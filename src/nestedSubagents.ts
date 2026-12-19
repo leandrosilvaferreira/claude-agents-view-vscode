@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import { Session, SubAgent } from './types';
-import { SidecarMetadata, candidateMetadataDirs, readAllSidecars } from './sidecarReader';
+import { SidecarMetadata, candidateMetadataDirs, isSidecarMarkedStopped, readAllSidecars } from './sidecarReader';
 import { IDLE_CEILING, RECENT_WRITE } from './sessionActivity';
 
 /**
@@ -21,7 +21,7 @@ import { IDLE_CEILING, RECENT_WRITE } from './sessionActivity';
  * did, by folding it into enrichSubagentMetadata) meant it never ran again during that whole
  * gap, so a grandchild's sidecar could sit on disk, already 'working', while the tree still
  * showed its parent as a leaf with nothing under it. What a grandchild's status actually depends
- * on — stat() on its own sidecar and sibling .jsonl — has no relationship to the parent
+ * on — its own sidecar (end flag, mtime) and sibling .jsonl — has no relationship to the parent
  * transcript's growth at all, so this reads that signal on its own cadence instead.
  *
  * Antigravity has no sidecar files at all (a completely different log format —
@@ -135,9 +135,9 @@ function toChildSubAgent(meta: SidecarMetadata): SubAgent {
  * lastEntryType/lastEntryIsThinking off a fully parsed transcript (sessionActivity.ts's
  * computeSessionStatus); a grandchild has no such parse — reading its own 320-940KB transcript
  * just to get a status was evaluated and rejected as expensive for no real gain. So this is
- * ENTIRELY mtime-based, and computed FRESH on every call (never cached alongside the rest of a
- * SidecarMetadata — see sidecarReader.ts's directory cache — or it would go stale between cache
- * refreshes).
+ * mtime-based when the sidecar has no end flag (isSidecarMarkedStopped), and computed FRESH on
+ * every call (never cached alongside the rest of a SidecarMetadata — see sidecarReader.ts's
+ * directory cache — or it would go stale between cache refreshes).
  *
  * When the sibling `agent-<id>.jsonl` exists, its mtime is compared against IDLE_CEILING (30
  * min) — NOT the much shorter RECENT_WRITE (60s). A genuinely working grandchild can go minutes
@@ -155,6 +155,10 @@ function toChildSubAgent(meta: SidecarMetadata): SubAgent {
  * launched, transcript not flushed yet); past that with still no transcript, 'stopped'.
  */
 function computeChildStatus(meta: SidecarMetadata): 'working' | 'stopped' {
+  // The CLI's own end marker beats the mtime guess: without it a finished grandchild reads 'working' for IDLE_CEILING.
+  if (isSidecarMarkedStopped(meta.sidecarPath)) {
+    return 'stopped';
+  }
   const jsonlPath = meta.sidecarPath.replace(/\.meta\.json$/, '.jsonl');
   try {
     const jsonlStats = fs.statSync(jsonlPath);

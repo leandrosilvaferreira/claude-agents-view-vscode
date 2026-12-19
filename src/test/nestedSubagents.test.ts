@@ -381,3 +381,56 @@ describe('refreshNestedSubagents', () => {
     });
   });
 });
+
+describe('refreshNestedSubagents — sidecar end flag', () => {
+  let dir: string;
+  const sessionId = 'test-session-id';
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nested-end-flag-'));
+  });
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  function statusWith(
+    extra: Record<string, unknown>,
+    parent: SubAgent,
+    raw = JSON.stringify({ toolUseId: 'toolu_child', parentAgentId: 'parent-1', ...extra }),
+  ): string | undefined {
+    const subagents = path.join(dir, '-Users-dev-demo', sessionId, 'subagents');
+    fs.mkdirSync(subagents, { recursive: true });
+    fs.writeFileSync(path.join(subagents, 'agent-child-1.jsonl'), '{}\n'); // written just now
+    fs.writeFileSync(
+      path.join(subagents, 'agent-child-1.meta.json'), // same name every time, like the CLI's rewrite
+      raw,
+    );
+    refreshNestedSubagents({
+      id: sessionId,
+      logFilePath: path.join(dir, '-Users-dev-demo', `${sessionId}.jsonl`),
+      projectPath: '/Users/dev/demo',
+      subagents: [parent],
+    } as unknown as Session);
+    return parent.children?.[0]?.status;
+  }
+
+  it.each(['finished', 'stoppedByUser'])(
+    'stops a grandchild whose sidecar says %s, however fresh its transcript',
+    (flag) => {
+      const parent: SubAgent = { id: 'toolu_p', agentId: 'parent-1', name: 'p', task: 't', status: 'working' };
+      expect(statusWith({ [flag]: true }, parent)).toBe('stopped');
+    },
+  );
+
+  it('reads the flag fresh: a resume removes it under the same file name', () => {
+    const parent: SubAgent = { id: 'toolu_p', agentId: 'parent-1', name: 'p', task: 't', status: 'working' };
+    expect(statusWith({}, parent)).toBe('working');
+    expect(statusWith({ finished: true }, parent)).toBe('stopped');
+    expect(statusWith({}, parent)).toBe('working');
+  });
+
+  it.each(['null', '{cut'])('keeps the mtime guess when the cached sidecar now reads %s', (raw) => {
+    const parent: SubAgent = { id: 'toolu_p', agentId: 'parent-1', name: 'p', task: 't', status: 'working' };
+    expect(statusWith({}, parent)).toBe('working'); // parses and caches the sidecar
+    expect(statusWith({}, parent, raw)).toBe('working');
+  });
+});
