@@ -85,12 +85,15 @@ export function detectCompletions(json: LogEntry, currentSubagents: Map<string, 
 
 /** A `queue-operation` `remove` repeats the text of an earlier `enqueue`, stamped with the REMOVAL
  * time, so stop()'s time guard cannot tell it is old. It only stands in for an agent nothing else
- * has stopped, and never for a resumed one. */
+ * has stopped (a rewoken one is 'working' again but keeps its stoppedAt), and never for a resumed
+ * one. */
 function notificationTargets(json: LogEntry, currentSubagents: Map<string, SubAgent>): Map<string, SubAgent> {
   if (json.operation !== 'remove') {
     return currentSubagents;
   }
-  return new Map([...currentSubagents].filter(([, sub]) => sub.status === 'working' && sub.resumedAt === undefined));
+  const untouched = (sub: SubAgent): boolean =>
+    sub.status === 'working' && sub.stoppedAt === undefined && sub.resumedAt === undefined;
+  return new Map([...currentSubagents].filter(([, sub]) => untouched(sub)));
 }
 
 /**

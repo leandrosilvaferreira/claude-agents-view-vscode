@@ -4,6 +4,8 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { LogParser } from '../logParser';
+import { detectCompletions } from '../subagentCompletion';
+import { SubAgent } from '../types';
 
 const AGENT = 'a0000000000000001';
 const LAUNCH = 'toolu_0000launch';
@@ -196,6 +198,32 @@ describe('queued completion notice after a resume', () => {
     for (const sub of parseBothWays(lines)) {
       expect(sub?.status).toBe('stopped');
     }
+  });
+
+  it('does not let a late remove restamp a stopped agent', () => {
+    const lines = [
+      launch('10:00:00.000'),
+      launchAck('10:00:00.100'),
+      enqueue('10:01:00.000', FIRST),
+      remove('10:10:00.000', FIRST),
+    ];
+    for (const sub of parseBothWays(lines)) {
+      expect(sub?.stoppedAt).toBe(Date.parse(at('10:01:00.000')));
+    }
+  });
+
+  it('does not let a late remove stop an agent that was rewoken after its completion', () => {
+    // subagentRewake.ts flips it back to 'working' and keeps stoppedAt.
+    const rewoken: SubAgent = {
+      id: LAUNCH,
+      agentId: AGENT,
+      name: 'alpha',
+      task: 'task',
+      status: 'working',
+      stoppedAt: Date.parse(at('10:01:00.000')),
+    };
+    detectCompletions(remove('10:10:00.000', FIRST), new Map([[LAUNCH, rewoken]]));
+    expect(rewoken.status).toBe('working');
   });
 
   it('never moves stoppedAt back for an agent that was not resumed (re-appended old line)', () => {
