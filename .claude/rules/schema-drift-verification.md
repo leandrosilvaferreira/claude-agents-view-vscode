@@ -8,6 +8,9 @@ paths:
   - 'src/projectPathResolver.ts'
   - 'src/nestedSubagents.ts'
   - 'src/subagentMetadata.ts'
+  - 'src/claudeCompat.ts'
+  - 'scripts/schema-gen/**'
+  - 'src/generated/transcriptShapes.ts'
 ---
 
 # Schema-drift verification — transcript parsers
@@ -39,15 +42,17 @@ JSONL format — a deliberate Tolerant Reader (see
 3. **Review the NEW field names before committing.** The redactor scrubs VALUES only: a field
    NAME taken from a free-form third-party payload (a tool's parameter names, a
    structured-output schema, project words) is copied literally into
-   `scripts/schema-gen/schema-observations.json` and `src/generated/transcriptShapes.ts`, and
-   this repo is public. Read the added lines of the diff of both files for vocabulary that is
-   not Claude Code's own — typically a run of unrelated names under one path, e.g.
-   `repo_owner`, `issue_body` under an `acme__lookup` tool's `input`. A grep for words you
-   already know does not catch a new kind of line; reading the new keys does. On a hit, do not
-   commit: `git checkout` the files step 2 rewrote (the generator merges onto the committed
-   observations, so regenerating over a leaky run keeps the leaked keys), extend the guards in
-   `scripts/schema-gen/keySafety.ts`, then regenerate. See
-   `.claude/memory/architecture-schema-gen-freeform-payloads-leak-vocabulary.md`.
+   `scripts/schema-gen/schema-observations.json`, `src/generated/transcriptShapes.ts` and, as
+   JSON keys, the fixtures in `src/test/fixtures/schema-corpus/**` (no depth cap there: review
+   their keys, not only their values), and this repo is public. Read the added lines of the
+   diff of those files (`npm run schema:drift` lists every property of a new interface in the
+   shapes file) for vocabulary that is not Claude Code's own — typically a run of unrelated
+   names under one path, e.g. `repo_owner`, `issue_body` under an `acme__lookup` tool's
+   `input`. A grep for words you already know does not catch a new kind of line; reading the
+   new keys does. On a hit, do not commit: `git checkout` the files step 2 rewrote (the
+   generator merges onto the committed observations, so regenerating over a leaky run keeps
+   the leaked keys), extend the guards in `scripts/schema-gen/keySafety.ts`, then regenerate.
+   See `.claude/memory/architecture-schema-gen-freeform-payloads-leak-vocabulary.md`.
 
 4. **Read the report, but judge each field — don't file all of them.** Most listed
    fields are expected noise. `LogEntry` is a narrow Tolerant-Reader ACL that only
@@ -71,22 +76,26 @@ JSONL format — a deliberate Tolerant Reader (see
 7. **If `npm run schema:drift` found no _structural_ drift, bump the version pin.**
    It compares the regenerated `src/generated/transcriptShapes.ts` with the committed one
    (`HEAD`; `npm run schema:drift -- --base <git-ref>` picks another ref) and ignores what the
-   generator rewrites on every run — the `Generated:` stamp, the CLI-versions list, the
-   `Observed N time(s)` doc line and the `// present in N/M samples` comments — so it reports
-   only interfaces or field paths added or removed and optionality or type unions changed.
-   Run it BEFORE committing the regenerated file: once that file is committed, `HEAD` equals
-   the working tree and the result is always `NONE` (a false green), so afterwards pass
-   `--base <a ref from before the regeneration commit>`, e.g. `origin/main`. Dev-time only,
-   never CI. Exit 0 = no structural drift: only then update
-   `KNOWN_COMPATIBLE_CLAUDE_VERSION` in `src/claudeCompat.ts` to the new Claude Code CLI
-   version. Exit 1 = structural drift: read the report and do NOT bump the pin — that is
+   generator rewrites on every run — the `Generated:` stamp, the `Observed N time(s)` doc line
+   and the `// present in N/M samples` comments — so it reports only interfaces or field paths
+   added or removed (every property of a new interface included) and optionality or type
+   unions changed. The `CLI versions observed:` list never changes the verdict, but the report
+   prints the versions it newly lists. Run it BEFORE committing the regenerated file: once
+   that file is committed, `HEAD` equals the working tree and the tool refuses to compare
+   identical files (exit 2), so afterwards pass `--base` a ref from before the regeneration
+   commit, e.g. `origin/main`. Dev-time only, never CI. Exit 0 = no structural drift: only
+   then update `KNOWN_COMPATIBLE_CLAUDE_VERSION` in `src/claudeCompat.ts` to the new Claude
+   Code CLI version, and only if the regenerated CLI versions contain the version being
+   pinned (the report lists the newly observed ones); if not, go back to step 1. Exit 1 =
+   structural drift: read the report and do NOT bump the pin — that is
    exactly the case this procedure exists to catch, and it needs parser investigation
    (steps 2-5 above) before the pin is touched. Once that investigation is done, the pin
    MAY be bumped in the same change, but only when every new or changed shape is either
    handled by the parser (with a regression test on a sanitized real capture) or confirmed
    irrelevant to it, and a `docs/claude-code-<version>-validation.md` records which. Exit 2
-   = usage or I/O error (bad `--base`, file missing): fix it and rerun. Precedent: 2.1.306,
-   where the new `api-request-blob` entries needed a parser fix.
+   = usage or I/O error (bad `--base`, file missing), or nothing to compare (see above): fix
+   it and rerun. Precedent: 2.1.306, where the new `api-request-blob` entries needed a
+   parser fix.
 
 8. **Pin-bump checklist.** A bump moves all of these in one change; confirm each before
    opening the PR:
@@ -94,9 +103,11 @@ JSONL format — a deliberate Tolerant Reader (see
    - the README's "Last validated" line
    - a CHANGELOG entry
    - `docs/claude-code-<version>-validation.md`
+   - the regenerated CLI versions contain the version being pinned (the report lists the newly
+     observed ones); if not, go back to step 1
    - `npm run schema:drift -- --base origin/main` (the PR's base branch; the default `HEAD`
-     is a false green once the regeneration is committed, see step 7), run once more: the PR
-     must carry no drift that the validation doc does not explain
+     has nothing to compare once the regeneration is committed, see step 7), run once more:
+     the PR must carry no drift that the validation doc does not explain
 
 This procedure is a drift-detector and coverage-gap surfacer, not a schema validator.
 Never turn it into a runtime contract the parser is bound to — that was deliberately
