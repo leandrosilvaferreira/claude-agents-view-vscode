@@ -4,6 +4,15 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.4] - 2026-12-19
+
+### Fixed
+
+- A background subagent that had just been resumed could drop back into Completed Agents, for seconds to minutes, when Claude Code replayed its earlier completion notice. A completion older than the agent's latest resume or stop is now ignored.
+- A nested subagent (one launched by another subagent) could show as working for up to 30 minutes after it finished. The finished marker Claude Code writes in its metadata file now stops it at once.
+- After `/clear`, a background agent that was still running was listed nowhere as running. It now appears under the new session while it works.
+- A subagent stopped by Claude Code's shutdown marker (also written on `/clear` and on conversation switches) is shown as working again if its own transcript keeps receiving new lines.
+
 ## [0.6.3] - 2026-12-18
 
 ### Changed

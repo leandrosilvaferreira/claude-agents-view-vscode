@@ -236,8 +236,8 @@ Unchanged, over the last 20 days of transcripts (7,732 files):
 
 ## Findings that predate this validation
 
-Not caused by 2.1.307–2.1.353. The first three are not fixed here and each is a candidate for its own change; the
-fourth was fixed along the way.
+Not caused by 2.1.307–2.1.353. The first three were not fixed by this validation; 0.6.4 fixed them, as noted under
+each. The fourth was fixed along the way.
 
 1. **A queued completion notice can stop an agent that was just resumed.** Claude Code records one completion
    notification in up to three entries (`queue-operation` enqueue, a `queued_command` attachment, `queue-operation`
@@ -252,15 +252,32 @@ fourth was fixed along the way.
    resume would close it, but `SubAgent` records no resume time today. The comment in `subagentCompletion.ts` saying an
    agent gets only one of the carriers is out of date. Seven backward `stoppedAt` re-stamps across the replayed
    transcripts came from the same carrier.
+
+   **Fixed in 0.6.4.** Over the whole local corpus it hit 27 of 923 resumes, and the guard above was not enough on
+   its own: the `queue-operation` `remove` line, stamped with its removal time, stopped the agent again. A completion
+   older than the latest resume or stop is now ignored, a `remove` only stops an agent never stopped nor resumed, a
+   resume does not revive a run whose completion was already written, and a notice delivered as a user turn is timed
+   by `sentAtMs`.
+
 2. **An agent can outlive the shutdown snapshot of its session.** In 1 of the 78 sessions, a background agent finished
    2 minutes after its session's last write (a `cost-state` snapshot), inside the successor session. The extension
    stopped it at the snapshot, as designed, and its final status is right, but the premise in `subagentCompletion.ts`
    that nothing survives the process is not airtight. The snapshot is also written on an in-process `/clear` or a
    resume/fork switch (`turnSignals.ts`), which is probably this case; the code already lists a known limit for
    `/background`.
+
+   **Fixed in 0.6.4.** The case was a `/clear`: the agent moved to the new session's `subagents/` directory, whose
+   transcript never launched it, so it was listed nowhere as running. It is now listed there from its sidecar. An
+   agent stopped by the snapshot is also revived if its own transcript gains a line more than 30 seconds later.
+
 3. **A missing `finished` flag cannot tell a killed agent from a running one.** Agents ended by `killed` or `stopped`
    notifications get neither `finished` nor `stoppedByUser` (4 seen), so the sidecar can confirm a completion but never
    refute one.
+
+   **Fixed in 0.6.4** where it showed: nested agents, whose status came from the transcript's mtime alone, read
+   'working' for up to 30 minutes after finishing. The end flag now stops them; a missing flag still means unknown.
+   Level-1 agents were never affected.
+
 4. **A regenerated fixture could be huge (resolved here).** `api-request-shape.jsonl` grew from 18.5 KB to 545 KB when
    regenerated: three lines of about 500 tool definitions each, a function of how many tools the developer has
    installed. The generator had no size cap for a sampled fixture line, so the committed file was kept at its previous
