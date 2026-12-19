@@ -130,10 +130,10 @@ subagents → dedupe/nest → render tree. All source under `src/`:
   `logDebug`); `applySettings` adds one line per settings change. Its three transcript roots
   are built with `canonicalJoin` (`fsPath.ts`) once, at construction.
 - **sessionStatusRefresh.ts** — the per-session refresh loop run on every poll tick and every
-  coalesced watcher flush: subagent metadata enrichment, then rewake detection, then grandchild
-  attachment, then status LAST — enrichment must run immediately before the other two so a
-  freshly-available `agentId` is picked up the same tick, not the next transcript parse, and
-  status must run after all three so a subagent flipped back to 'working' this tick counts
+  coalesced watcher flush: subagent metadata enrichment, then rewake detection, then carried-over
+  agent adoption, then grandchild attachment, then status LAST — enrichment must run immediately
+  before the others so a freshly-available `agentId` is picked up the same tick, not the next
+  transcript parse, and status must run after all of them so a subagent 'working' this tick counts
   (see its own doc comment). Extracted out of `sessionTreeDataProvider.ts` to stay under
   this repo's 350-line file budget and because vscode-free code here is directly
   unit-testable.
@@ -217,8 +217,8 @@ subagents → dedupe/nest → render tree. All source under `src/`:
   appends, so a write is the only direct liveness signal. Codex sessions ignore the window
   (their status comes from `codexTurnStatus`). One signal outranks all the heuristics: the
   CLI's `cost-state` shutdown snapshot as the file's tail (`Session.shutdownRecorded`,
-  `turnSignals.ts`) means the process exited, so the session is 'stopped' at once — see
-  `subagentCompletion.ts`.
+  `turnSignals.ts`) means the process exited, so the session is 'stopped' at once unless a
+  subagent is still 'working' on positive evidence of life — see `subagentCompletion.ts`.
 - **subagentDetector.ts** — detects subagent start/stop from a log entry across both
   Claude and Antigravity shapes, incl. async-launch ACK vs real `<task-notification>`.
   Four Claude launch shapes: classic `Agent` tool, `<forked-skill-launch>` on a
@@ -229,7 +229,8 @@ subagents → dedupe/nest → render tree. All source under `src/`:
   Skips a launch/SendMessage `tool_use` id already seen earlier in the same file
   (`seenToolUseIds`/`isReplay`, Claude-only): Claude Code re-appends earlier history lines
   verbatim (same ids/timestamps) on relocation/resume, and replaying them either resurrected
-  a finished subagent or "resumed" one via a stale SendMessage. Also calls
+  a finished subagent or "resumed" one via a stale SendMessage. A resume records `resumedAt` and
+  does not revive a run whose completion was already written. Also calls
   `detectAgentsKilled` (subagentCompletion.ts) on every entry.
   See `.claude/memory/architecture-subagent-dispatch-mechanisms.md`.
 - **subagentCompletion.ts** — the completion half of `subagentDetector` (split out for the
@@ -240,12 +241,15 @@ subagents → dedupe/nest → render tree. All source under `src/`:
   `isBackground`, which
   `detectAgentsKilled` uses to stop every still-`working` BACKGROUND subagent on a
   `system:agents_killed` entry (Claude Code 2.1.258+, no Antigravity equivalent) while
-  leaving a synchronous Agent call — no such ACK exists for it — alone. A `cost-state`
-  entry (the CLI's shutdown snapshot, its last write as the process exits) is different: it
-  stops EVERY subagent, foreground included, rules out any later re-wake, and stops
-  grandchildren too (`nestedSubagents.ts`), since none survives its process — an
-  update/restart otherwise left the dead session and its agents 'working' as a ghost row
-  beside the successor session.
+  leaving a synchronous Agent call — no such ACK exists for it — alone. One completion reaches
+  the parent in up to three lines, so `stop()` ignores one older than the agent's latest resume or
+  stop, a `queue-operation` `remove` (stamped with its removal time) only stops an agent never
+  stopped nor resumed, and a notice delivered as a user turn is timed by `sentAtMs`. A
+  `cost-state` entry (the CLI's shutdown snapshot, written as the process exits, and also on
+  `/clear` and conversation switches) is different: it stops EVERY subagent, foreground included,
+  with no `stoppedAt`, and stops grandchildren too (`nestedSubagents.ts`) — an update/restart
+  otherwise left the dead session and its agents 'working' as a ghost row beside the successor
+  session. Only a new line in a subagent's own transcript revives it (`subagentRewake.ts`).
 - **subagentLaunchAck.ts** — the launch/resume ACK half of `subagentCompletion.ts` (split out
   for the 350-line budget): the ACKs that must NOT read as completions (`async_launched`,
   `teammate_spawned`, a model-invoked skill's `forked`, SendMessage's `resumedAgentId`, a
@@ -255,7 +259,8 @@ subagents → dedupe/nest → render tree. All source under `src/`:
 - **sidecarReader.ts** — reads the `agent-<id>.meta.json` sidecars from both candidate
   directories (the transcript's own and the one `projectPath` encodes to — they differ
   inside a worktree), dedupes across them, and caches by filename set so a refresh that
-  changed nothing re-parses nothing.
+  changed nothing re-parses nothing. `isSidecarMarkedStopped` reads the CLI's
+  `finished`/`stoppedByUser` end flag fresh; absent means unknown, never running.
 - **subagentMetadata.ts** — fills a detected subagent's real name/model/`agentId` from
   the sidecar, joined on `toolUseId`. Runs on parse (`logParser`) AND on every refresh
   tick (`sessionStatusRefresh.ts`), immediately before nested-subagent attachment — the
@@ -264,14 +269,27 @@ subagents → dedupe/nest → render tree. All source under `src/`:
   horizon of `stoppedAt` (older candidates are skipped before touching disk): if its own
   `agent-<agentId>.jsonl` was written again after `stoppedAt` (past a 30s write-latency
   slack margin) and recently (`IDLE_CEILING`), it quietly resumed after its completion
-  `<task-notification>` and is flipped back to 'working'. Runs on the refresh tick, between
-  metadata enrichment and grandchild attachment (`sessionStatusRefresh.ts`) since it needs
-  `agentId` filled first. Antigravity has no sidecars/agentId, so it no-ops for that brand.
+  `<task-notification>` and is flipped back to 'working'. An agent stopped by the shutdown
+  snapshot is dated from the parent transcript's mtime and revived only if its own transcript
+  holds a line more than 30s newer (the CLI re-stamps mtimes without appending). Runs on the
+  refresh tick, between metadata enrichment and grandchild attachment (`sessionStatusRefresh.ts`)
+  since it needs `agentId` filled first. Antigravity has no sidecars/agentId, so it no-ops for
+  that brand.
 - **nestedSubagents.ts** — attaches grandchildren (subagents launched by a subagent) via
-  the sidecar's `parentAgentId`, one level deep, with a best-effort mtime status. Runs on
+  the sidecar's `parentAgentId`, one level deep; status from a best-effort mtime guess, overridden
+  by the sidecar's end flag. Runs on
   the refresh tick (via `sessionStatusRefresh.ts`), NOT on parse: a background subagent
   writes only two lines to the parent transcript, so parse-driven refresh would go stale
   exactly while it works.
+- **carriedOverSubagents.ts** — `/clear` with an agent running moves it to the NEW session's
+  `subagents/` directory, whose transcript never launched it. Adds it from its sidecar (marked
+  `carriedOver`) when its transcript is beside the sidecar AND under another session of the same
+  project; stopped by the end flag or the shutdown snapshot, working only while a recent line
+  exists. Agents are listed before every read, so kill, completion and shutdown lines reach them;
+  the first read, which finds the project directories, adopts and then reads again. Claude Code
+  only.
+- **transcriptTail.ts** — `lastLineTime` (newest line `timestamp`, read in a window growing from
+  64 KiB to 16 MiB, cached by file size) and `mtimeOf`; never throws.
 - **nameExtractor.ts** — derives the session title from the first real user prompt,
   skipping slash-command scaffolding and `isMeta` turns.
 - **sessionDedupe.ts** — pure dedupe key, stable relevance ranking,
@@ -310,7 +328,8 @@ subagents → dedupe/nest → render tree. All source under `src/`:
 - **Keep `vscode` out of the parsing core** — `logParser`, `chunkedLineReader`, `subagentDetector`,
   `subagentCompletion`, `subagentLaunchAck`, `claudeCompatNotice`, `subagentRewake`,
   `nameExtractor`, `sessionDedupe`, `sessionScanner`, `projectPathResolver`, `fsPath`,
-  `sessionActivity`, `singleFlight`, `eventCoalescer`, `monitorSettings` import no `vscode` and
+  `sessionActivity`, `singleFlight`, `eventCoalescer`, `monitorSettings`, `carriedOverSubagents`,
+  `transcriptTail` import no `vscode` and
   are unit-tested in `src/test/`; only `extension.ts`, `sessionTreeDataProvider.ts`,
   `sessionFileWatchers.ts`, `treeItems.ts`, `subagentTreeChildren.ts` touch the VS Code API
   (`eslint.config.mjs`'s `VSCODE_LAYER_MODULES` enforces the split).

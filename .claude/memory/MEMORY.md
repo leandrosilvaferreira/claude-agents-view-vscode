@@ -53,3 +53,5 @@
 - [Não esperar o Codex indefinidamente para mergear](feedback-nao-esperar-codex-indefinidamente.md) — review reinicia a cada push; tratar as threads uma vez e mergear com CI verde.
 
 - [CLI do PATH à frente das transcrições](architecture-cli-instalado-adiante-das-transcricoes.md) — 2.1.353 no PATH, corpus só até 2.1.352: valide com sessão headless antes de mover o pin.
+
+- [Flag `finished` do sidecar só confirma parada](architecture-sidecar-end-flag.md) — sai no resume/wake; killed não ganha; mesmo nome fura o cache por nome.

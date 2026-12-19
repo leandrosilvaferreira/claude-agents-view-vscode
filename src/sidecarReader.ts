@@ -29,8 +29,8 @@ export interface SidecarMetadata {
   // such block, so this sidecar field is its ONLY source of task text.
   sidecarPath: string; // Absolute path to this agent-<id>.meta.json itself. Kept (not just the
   // parsed content) so nestedSubagents.ts's computeChildStatus can derive a grandchild's status
-  // FRESH at build time via a live stat() on every call — status must never be baked into the
-  // cached parse result below, or it would go stale between cache refreshes.
+  // FRESH at build time via a live stat() and a fresh end-flag read on every call — status must
+  // never be baked into the cached parse result below, or it would go stale between cache refreshes.
 }
 
 /**
@@ -128,7 +128,7 @@ function dedupeSidecars(sidecars: SidecarMetadata[]): SidecarMetadata[] {
 // here is written once at launch. Since CLI 2.1.301 Claude Code rewrites a sidecar once more when
 // its agent ends, merging in `finished: true` (or `stoppedByUser: true`), but it changes none of
 // those launch fields, so "same filenames as last time" stays a safe, cheap proxy for "same
-// content as last time" here (a reader of `finished` would need a real invalidation). It also
+// content as last time" here (isSidecarMarkedStopped reads the end flag fresh, uncached). It also
 // avoids a directory-mtime comparison whose resolution on some filesystems can be too coarse to
 // reliably detect two changes landing in the same tick. Needed because nestedSubagents.ts's refreshNestedSubagents now runs on every 15s
 // tick (and every file-change refresh) for every session with subagents, not just when a
@@ -164,6 +164,31 @@ function readSidecarsInDirCached(subagentsDir: string): SidecarMetadata[] {
   }
   sidecarDirCache.set(subagentsDir, { fileNames, metas });
   return metas;
+}
+
+/** The agent's own transcript, `agent-<id>.jsonl`, written beside its sidecar. */
+export function agentTranscriptPath(sidecarPath: string): string {
+  return sidecarPath.replace(/\.meta\.json$/, '.jsonl');
+}
+
+/**
+ * Whether Claude Code marked this agent as stopped. CLI 2.1.301+ rewrites the sidecar with `finished: true` (or
+ * `stoppedByUser: true`) when the agent stops, and replaces it WITHOUT the flag when the agent is resumed or woken
+ * by its own background task. A killed agent usually gets neither, so false means "unknown", never "still running".
+ * Read fresh on every call: the rewrite keeps the file name, which is all sidecarDirCache compares.
+ */
+export function isSidecarMarkedStopped(sidecarPath: string): boolean {
+  try {
+    const parsed: unknown = JSON.parse(fs.readFileSync(sidecarPath, 'utf8'));
+    if (typeof parsed !== 'object' || parsed === null) {
+      return false;
+    }
+    const fields = parsed as Record<string, unknown>;
+    return fields.finished === true || fields.stoppedByUser === true;
+  } catch (err) {
+    logDebug(`sidecarReader: failed to read end flag of ${sidecarPath}: ${String(err)}`);
+    return false;
+  }
 }
 
 /** Order-independent (readdirSync order isn't guaranteed stable) equality check on two filename

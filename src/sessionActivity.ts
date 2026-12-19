@@ -64,11 +64,14 @@ export function computeSessionStatus(
   activityWindowMs: number = RECENT_WRITE,
 ): 'working' | 'stopped' | 'error' {
   if (session.type === 'codex') return computeCodexStatus(session);
+  const hasRunningAgents = session.subagents.some((sub) => sub.status === 'working');
   // The CLI's shutdown snapshot is the last thing a process writes — so the file is fresh (inside
   // the activity window) precisely when it has just exited, and every heuristic below would read
-  // that as alive. Its own latch (Session.shutdownRecorded) outranks them all. An ended session
-  // reads plain 'stopped', never 'error': that alarm is for one that may recover.
-  if (session.shutdownRecorded === true) {
+  // that as alive. Its own latch (Session.shutdownRecorded) outranks them all, except a subagent
+  // working despite it: the parser stops every one at the snapshot, so a 'working' one was revived
+  // by subagentRewake.ts from a line written after it. An ended session reads plain 'stopped',
+  // never 'error': that alarm is for one that may recover.
+  if (session.shutdownRecorded === true && !hasRunningAgents) {
     return 'stopped';
   }
   const idle = Date.now() - session.lastInteractionTime;
@@ -78,7 +81,6 @@ export function computeSessionStatus(
   if (idle >= IDLE_CEILING) {
     return 'stopped';
   }
-  const hasRunningAgents = session.subagents.some((sub) => sub.status === 'working');
   if (hasRunningAgents) {
     return 'working';
   }

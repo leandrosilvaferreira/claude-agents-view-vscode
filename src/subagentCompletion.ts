@@ -78,8 +78,22 @@ export function detectCompletions(json: LogEntry, currentSubagents: Map<string, 
     }
   }
 
-  detectTaskNotificationCompletion(json, currentSubagents);
-  detectTeammateIdleCompletion(json, currentSubagents);
+  const targets = notificationTargets(json, currentSubagents);
+  detectTaskNotificationCompletion(json, targets);
+  detectTeammateIdleCompletion(json, targets);
+}
+
+/** A `queue-operation` `remove` repeats the text of an earlier `enqueue`, stamped with the REMOVAL
+ * time, so stop()'s time guard cannot tell it is old. It only stands in for an agent nothing else
+ * has stopped (a rewoken one is 'working' again but keeps its stoppedAt), and never for a resumed
+ * one. */
+function notificationTargets(json: LogEntry, currentSubagents: Map<string, SubAgent>): Map<string, SubAgent> {
+  if (json.operation !== 'remove') {
+    return currentSubagents;
+  }
+  const untouched = (sub: SubAgent): boolean =>
+    sub.status === 'working' && sub.stoppedAt === undefined && sub.resumedAt === undefined;
+  return new Map([...currentSubagents].filter(([, sub]) => untouched(sub)));
 }
 
 /**
@@ -116,20 +130,21 @@ export function detectAgentsKilled(json: LogEntry, currentSubagents: Map<string,
 /**
  * The CLI's shutdown snapshot (`type:"cost-state"`, the last line a process writes when it exits
  * or leaves the conversation — see turnSignals.ts's trackShutdownSignal) ends every subagent still
- * 'working', the synchronous ones too: they all run inside the process that just left, so none can
- * ever report back. Real corpus: a dead process's subagent transcripts never grew more than 3.3s
- * past the marker. Unlike `agents_killed` above there is no isBackground gate, because nothing
+ * 'working', the synchronous ones too: they all ran under the conversation that just ended, so none
+ * can report back to it. Real corpus: a dead process's subagent transcripts never grew more than
+ * 3.3s past the marker. Unlike `agents_killed` above there is no isBackground gate, because nothing
  * survives the process itself. No `stoppedAt` is stamped (the snapshot carries no timestamp) and
- * the one an already-finished subagent carries is cleared too, which keeps subagentRewake.ts from
- * treating any of them as a re-wake candidate — a dead process wakes nothing, yet a finished
- * agent's own transcript, last written seconds before the exit, still passes the re-wake check for
- * IDLE_CEILING. A subagent the same file later resumes (SendMessage once the session itself has
+ * the one an already-finished subagent carries is cleared too: subagentRewake.ts then dates the
+ * stop from the session transcript's mtime and revives only a subagent whose own transcript holds a
+ * line stamped after it — never one whose mtime was merely bumped, or that was last written seconds
+ * before the exit. A subagent the same file later resumes (SendMessage once the session itself has
  * resumed) is re-activated by reactivateSubagent, which resets every flag set here.
  *
- * KNOWN LIMIT: a fork that KEEPS its parent alive also snapshots (`/background` — in the CLI
- * binary, never seen in the local corpus, where all 15 markers followed by real turns were fresh
- * processes resuming the same session id). There the parent's live subagents would be stopped
- * early and stay stopped.
+ * The process does not always exit. `/clear` carries a running agent into the new session's
+ * `subagents/` directory (carriedOverSubagents.ts lists it there). A fork that KEEPS its parent
+ * alive also snapshots (`/background` — in the CLI binary, never seen in the local corpus, where all
+ * 15 markers followed by real turns were fresh processes resuming the same session id): the
+ * parent's live subagents are stopped here and shown again once they write past the marker.
  *
  * Claude-only by construction: no Antigravity transcript carries this entry type.
  */
@@ -201,9 +216,9 @@ function detectTaskNotificationCompletion(json: LogEntry, currentSubagents: Map<
   }
 }
 
-/** The notification reaches the parent transcript in three shapes, and a given agent may only ever
- * get one of them: a plain user turn (message.content), a `queue-operation` entry (top-level
- * content), or a `queued_command` attachment (attachment.prompt). Read all three. */
+/** One notification reaches the parent transcript in several lines: a `queue-operation`
+ * `enqueue` (top-level content), then a user turn (message.content) or a `queued_command`
+ * attachment (attachment.prompt, ORIGINAL timestamp) and a `remove` (content again). Read all. */
 function getEntryText(json: LogEntry): string {
   const parts: string[] = [];
   const content = json.message?.content;
@@ -233,13 +248,23 @@ function markStopped(currentSubagents: Map<string, SubAgent>, id: string, at: nu
 }
 
 /** `stoppedAt` feeds subagentRewake.ts: a subagent can start running again after its completion
- * notification without the parent transcript saying so (see that file). */
+ * notification without the parent transcript saying so (see that file). A completion older than the
+ * latest resume or stop is a replay of an earlier run (attachment, re-appended line): ignored. */
 function stop(sub: SubAgent, at: number | undefined): void {
+  if (at !== undefined && at < Math.max(sub.resumedAt ?? 0, sub.stoppedAt ?? 0)) {
+    return;
+  }
   sub.status = 'stopped';
   sub.stoppedAt = at;
 }
 
-function entryTime(json: LogEntry): number | undefined {
+/** The time a line speaks for. A notice delivered later as a user turn (`origin.kind`
+ * 'task-notification') is stamped with the DELIVERY time, which would pass stop()'s guard even when
+ * it belongs to the run before a resume; `sentAtMs` (newer CLIs) keeps the time it was sent. */
+export function entryTime(json: LogEntry): number | undefined {
+  if (json.origin?.kind === 'task-notification' && typeof json.sentAtMs === 'number') {
+    return json.sentAtMs;
+  }
   const t = json.timestamp ? Date.parse(json.timestamp) : NaN;
   return Number.isNaN(t) ? undefined : t;
 }

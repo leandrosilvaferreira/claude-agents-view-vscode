@@ -1,7 +1,7 @@
-import * as fs from 'fs';
 import { Session, SubAgent } from './types';
-import { candidateMetadataDirs, readAllSidecars } from './sidecarReader';
+import { agentTranscriptPath, candidateMetadataDirs, readAllSidecars } from './sidecarReader';
 import { IDLE_CEILING } from './sessionActivity';
+import { lastLineTime, mtimeOf } from './transcriptTail';
 
 // Real corpus: a finished subagent's own transcript can land up to 6-9s after its completion
 // notification's own timestamp (3/3,907 candidates; e.g. notification 10:50:24.4Z, file mtime
@@ -19,6 +19,13 @@ const REWAKE_SLACK_MS = 30 * 1000;
 // re-wakes MORE than 24h after its last completion would be missed by this ceiling.
 const REWAKE_HORIZON_MS = 24 * 60 * 60 * 1000;
 
+/** A subagent stopped by the shutdown snapshot needs a line written after it: Claude Code also
+ * bumps agent transcript mtimes without appending, right after that snapshot. One that has such a
+ * line outlived the snapshot. */
+function survivedShutdown(transcript: string, stoppedAt: number): boolean {
+  return lastLineTime(transcript) - stoppedAt > REWAKE_SLACK_MS;
+}
+
 /** A subagent eligible for a rewake check: stopped recently enough (REWAKE_HORIZON_MS) to still
  * be worth a stat() this tick, with both the agentId its own transcript is keyed under and the
  * timestamp it was stopped at. Collected via a type-guarded loop (rather than `.filter()` plus a
@@ -30,14 +37,39 @@ interface RewakeCandidate {
   stoppedAt: number;
 }
 
-function collectRewakeCandidates(subagents: SubAgent[], now: number): RewakeCandidate[] {
+/** The shutdown snapshot carries no timestamp: the transcript's mtime at the first refresh after
+ * it is the latest instant it can have been written. One stat() for all the subagents it stopped. */
+function stampShutdownStops(session: Session): void {
+  const unstamped = session.subagents.filter((sub) => sub.endedWithSession && sub.stoppedAt === undefined);
+  if (unstamped.length === 0) {
+    return;
+  }
+  const writtenAt = mtimeOf(session.logFilePath);
+  for (const sub of unstamped) {
+    sub.stoppedAt = writtenAt;
+  }
+}
+
+function collectRewakeCandidates(session: Session, now: number): RewakeCandidate[] {
   const candidates: RewakeCandidate[] = [];
-  for (const sub of subagents) {
+  for (const sub of session.subagents) {
     if (sub.agentId && sub.stoppedAt !== undefined && now - sub.stoppedAt <= REWAKE_HORIZON_MS) {
       candidates.push({ sub, agentId: sub.agentId, stoppedAt: sub.stoppedAt });
     }
   }
   return candidates;
+}
+
+/** Re-judges one candidate from its own transcript. */
+function refreshCandidate({ sub, stoppedAt }: RewakeCandidate, transcript: string, now: number): void {
+  const mtime = mtimeOf(transcript);
+  // No transcript on disk: nothing says it ever ran again.
+  const fresh = mtime !== undefined && mtime - stoppedAt > REWAKE_SLACK_MS && now - mtime < IDLE_CEILING;
+  // It outlived the snapshot: the flag it was stopped with no longer holds.
+  if (fresh && sub.endedWithSession && survivedShutdown(transcript, stoppedAt)) {
+    sub.endedWithSession = false;
+  }
+  sub.status = fresh && !sub.endedWithSession ? 'working' : 'stopped';
 }
 
 /**
@@ -60,33 +92,30 @@ function collectRewakeCandidates(subagents: SubAgent[], now: number): RewakeCand
  * the evidence for it is gone. The next completion notification resets `stoppedAt`
  * (subagentCompletion.ts), so a re-woken agent that finishes is stopped again by the parser
  * itself. Antigravity has no sidecars/agentId, so this no-ops for it.
+ *
+ * A subagent stopped by the CLI's shutdown snapshot (`endedWithSession`) asks for more than a newer
+ * mtime: a line stamped after the stop (survivedShutdown). That is how one that outlives the
+ * snapshot (`/background`, two writers on one session file) reads as working again.
  */
 export function refreshRewokenSubagents(session: Session): void {
   const now = Date.now();
-  const candidates = collectRewakeCandidates(session.subagents, now);
+  stampShutdownStops(session);
+  const candidates = collectRewakeCandidates(session, now);
   if (candidates.length === 0) {
     return;
   }
   const transcriptByAgentId = new Map<string, string>();
   for (const meta of readAllSidecars(candidateMetadataDirs(session), session.id)) {
     if (meta.agentId) {
-      transcriptByAgentId.set(meta.agentId, meta.sidecarPath.replace(/\.meta\.json$/, '.jsonl'));
+      transcriptByAgentId.set(meta.agentId, agentTranscriptPath(meta.sidecarPath));
     }
   }
-  for (const { sub, agentId, stoppedAt } of candidates) {
-    const transcript = transcriptByAgentId.get(agentId);
-    if (!transcript) {
-      sub.status = 'stopped'; // No sidecar mapped to this agentId (any more): nothing says it's still running.
-      continue;
+  for (const candidate of candidates) {
+    const transcript = transcriptByAgentId.get(candidate.agentId);
+    if (transcript) {
+      refreshCandidate(candidate, transcript, now);
+    } else {
+      candidate.sub.status = 'stopped'; // No sidecar mapped to this agentId (any more): nothing says it's still running.
     }
-    let mtime: number;
-    try {
-      mtime = fs.statSync(transcript).mtimeMs;
-    } catch {
-      sub.status = 'stopped'; // No transcript on disk: nothing says it ever ran again.
-      continue;
-    }
-    const rewoken = mtime - stoppedAt > REWAKE_SLACK_MS && now - mtime < IDLE_CEILING;
-    sub.status = rewoken ? 'working' : 'stopped';
   }
 }
