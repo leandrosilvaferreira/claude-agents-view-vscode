@@ -23,13 +23,14 @@ import { FieldObservation } from './schemaModel';
  * of a known dynamic-key-map or opaque container field (keySafety.ts's
  * `KNOWN_DYNAMIC_KEY_CONTAINERS`/`OPAQUE_KEY_CONTAINERS`, both fed through the same
  * `isKnownDynamicKeyContainer` check — `answers`, `trackedFileBackups`, `artifacts`, `_meta`,
- * `wireToolInputs`, `wireIngestContext`, `structuredContent`, `properties`) collapses the same
- * way regardless of its own shape, since a short, punctuation-free real value (a tracked
- * filename, a bare-word answer, a third-party tool's own parameter name) would otherwise pass
- * the identifier check and leak through anyway. A fifth, context-dependent safeguard
- * (`isMcpToolUseInputKey`, plus `isStructuredOutputPayloadKey` for a structured-output payload)
- * covers a tool call's `input` field when its sibling `name` was minted by an MCP server (or is
- * `StructuredOutput`). `input` is an ordinary field name every tool call has — a built-in tool's
+ * `args`, `wireToolInputs`, `wireIngestContext`, `structuredContent`, `properties`, `response`)
+ * collapses the same way regardless of its own shape, since a short, punctuation-free real value
+ * (a tracked filename, a bare-word answer, a third-party tool's own parameter name) would
+ * otherwise pass the identifier check and leak through anyway. A fifth, context-dependent
+ * safeguard (`isUnlistedToolInputKey`, plus `isStructuredOutputPayloadKey` for a structured-output
+ * payload) covers a tool call's `input` field unless its sibling `name` is one of Claude Code's own
+ * built-in tools (`BUILT_IN_TOOL_NAMES`, builtInTools.ts) — any other string name, `mcp__`-prefixed
+ * or bare, fails closed. `input` is an ordinary field name every tool call has — a built-in tool's
  * `input` must keep recording its own parameter names normally — so it can't be judged from the
  * key alone, only from the sibling `name` on the same object, whatever the line's `type`: a
  * `message.content[]` tool_use block, a standalone `call-started` line and any future line kind
@@ -164,7 +165,7 @@ function walkValue(value: unknown, ctx: WalkContext, fields: Map<string, FieldOb
           version: ctx.version,
           // `value` here is the CURRENT object being iterated — the container itself for the
           // static name check, and the tool call record for the sibling-`name` check (see
-          // hasOpaqueChildren / isMcpToolUseInputKey in keySafety.ts for why that one needs it).
+          // hasOpaqueChildren / isUnlistedToolInputKey in keySafety.ts for why that one needs it).
           forceDynamicKey: hasOpaqueChildren(value, key),
         },
         fields,

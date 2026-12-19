@@ -89,6 +89,7 @@ interface ParityCase {
 }
 
 const MCP_NAME = 'mcp__acme__create_thing';
+const UNLISTED_NAME = 'AcmeLookup'; // a bare name nobody listed: no `mcp__` prefix to key on
 const UNSEEN_LINE_KIND = 'future-call-kind';
 const PROJECT_FIELD = 'someProjectField';
 const BLOCK_INPUT = 'message.content.input';
@@ -162,13 +163,63 @@ const TOOL_CALL_CASES: ParityCase[] = [
     literal: ['attachment.data.command'],
   },
   {
-    label: 'a name that merely resembles the mcp__ prefix keeps its input names',
-    line: blockLine(call('tool_use', 'MCP__acme__tool', { command: 'ls' })),
+    label: 'a bare tool_use block nobody listed collapses its input — no mcp__ prefix to key on',
+    line: blockLine(call('tool_use', UNLISTED_NAME, THIRD_PARTY_INPUT)),
+    collapsedUnder: [BLOCK_INPUT],
+    neverLiteral: THIRD_PARTY_NAMES,
+  },
+  ...BLOCK_AND_LINE_TYPES.map((type) => ({
+    label: `a standalone line with a bare unlisted name and ${describeType(type)} collapses its input`,
+    line: call(type, UNLISTED_NAME, THIRD_PARTY_INPUT),
+    collapsedUnder: ['input'],
+    neverLiteral: THIRD_PARTY_NAMES,
+  })),
+  {
+    label: 'an mcp_tool_use block with a server_name and a bare tool name collapses its input',
+    line: blockLine({ ...call('mcp_tool_use', UNLISTED_NAME, THIRD_PARTY_INPUT), server_name: 'acme' }),
+    collapsedUnder: [BLOCK_INPUT],
+    neverLiteral: THIRD_PARTY_NAMES,
+  },
+  {
+    label: 'an mcp_tool_use block whose bare name equals a built-in still collapses its input — server_name marks it',
+    line: blockLine({ ...call('mcp_tool_use', 'Bash', THIRD_PARTY_INPUT), server_name: 'acme' }),
+    collapsedUnder: [BLOCK_INPUT],
+    neverLiteral: THIRD_PARTY_NAMES,
+  },
+  {
+    label: 'a standalone built-in-named line with a string server_name collapses its input',
+    line: { ...call(UNSEEN_LINE_KIND, 'Bash', THIRD_PARTY_INPUT), server_name: 'acme' },
+    collapsedUnder: ['input'],
+    neverLiteral: THIRD_PARTY_NAMES,
+  },
+  {
+    label: 'a built-in tool_use block with a server_name that is not a string keeps its input names',
+    line: blockLine({ ...call('tool_use', 'Bash', { command: 'ls' }), server_name: 42 }),
     literal: [`${BLOCK_INPUT}.command`],
+  },
+  ...['bash', 'BASH', 'Bash ', 'MCP__acme__tool'].map((name) => ({
+    label: `the name ${JSON.stringify(name)} is not exactly a built-in tool name, so its input collapses`,
+    line: blockLine(call('tool_use', name, THIRD_PARTY_INPUT)),
+    collapsedUnder: [BLOCK_INPUT],
+    neverLiteral: THIRD_PARTY_NAMES,
+  })),
+  {
+    // Standalone, not a message.content[] block: inside a block `args` sits at the walker's depth cap,
+    // so its children are never recorded there (the redactor has no cap — see redact.test.ts).
+    label: 'a built-in Skill keeps its parameter names but collapses its free-form args map',
+    line: call(UNSEEN_LINE_KIND, 'Skill', { skill: 'x', args: THIRD_PARTY_INPUT }),
+    literal: ['input.skill', 'input.args'],
+    collapsedUnder: ['input.args'],
+    neverLiteral: THIRD_PARTY_NAMES,
   },
   {
     label: 'a name that is not a string keeps its input names',
     line: call('tool_use', 42, { command: 'ls' }),
+    literal: ['input.command'],
+  },
+  {
+    label: 'a record without a name keeps its input names',
+    line: { type: UNSEEN_LINE_KIND, input: { command: 'ls' } },
     literal: ['input.command'],
   },
   {
@@ -222,6 +273,19 @@ const CONTAINER_CASES: ParityCase[] = [
     collapsedUnder: [name],
     neverLiteral: ['LICENSE', 'bareWord'],
   })),
+  {
+    label: 'attachment.response, the reply paired with attachment.toolName, collapses whatever it nests',
+    line: {
+      type: 'attachment',
+      attachment: {
+        toolName: 'x',
+        response: { hookSpecificOutput: { updatedMCPToolOutput: { resource_list: 1 } } },
+      },
+    },
+    literal: ['attachment.toolName', 'attachment.response'],
+    collapsedUnder: ['attachment.response'],
+    neverLiteral: ['hookSpecificOutput', 'updatedMCPToolOutput', 'resource_list'],
+  },
   {
     label: 'a container whose value is an array of maps collapses the maps keys',
     line: { type: 'user', toolUseResult: { answers: [{ LICENSE: 'x' }] } },

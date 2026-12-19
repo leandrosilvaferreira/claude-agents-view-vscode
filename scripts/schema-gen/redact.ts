@@ -45,7 +45,8 @@
  * tracked filename, a bare-word answer label) passes the identifier check without being a safe
  * field name — so for the known dynamic-key-map/opaque container fields
  * (`KNOWN_DYNAMIC_KEY_CONTAINERS`/`OPAQUE_KEY_CONTAINERS`) and for a tool call's `input` field
- * (`isMcpToolUseInputKey`/`isStructuredOutputPayloadKey`), every child key is forced unsafe
+ * unless it belongs to a listed built-in tool
+ * (`isUnlistedToolInputKey`/`isStructuredOutputPayloadKey`), every child key is forced unsafe
  * regardless of shape. That decision is `hasOpaqueChildren` in keySafety.ts — the same function
  * the schema walker (fieldWalker.ts) calls, so the public fixtures and the schema can't disagree
  * about a key (guardParity.test.ts pins that); this file only tracks where it is (`KeyContext`
@@ -102,7 +103,7 @@ interface RedactionCounters {
 /**
  * `key` and `parent` travel together through recursion: whether a value's own children must be
  * forced unsafe can depend on a SIBLING field's value (a tool call's `input`, judged from its
- * sibling `name` — isMcpToolUseInputKey in keySafety.ts), not just on `key`'s own name. `parent`
+ * sibling `name` — isUnlistedToolInputKey in keySafety.ts), not just on `key`'s own name. `parent`
  * is the object `key` was read from — `undefined` only for the top-level call. An array element
  * keeps the whole context of the array field it sits in, because `redactValue` forwards it
  * unchanged through arrays: that is what keeps an array of maps under an opaque container, or an

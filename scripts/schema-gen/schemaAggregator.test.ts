@@ -199,6 +199,8 @@ describe('aggregateSchema — known dynamic-key containers (Finding B)', () => {
     'wireIngestContext',
     'structuredContent',
     'properties',
+    'response',
+    'args',
   ])(
     'collapses a bare, identifier-shaped child key under the known dynamic-key container %j onto [dynamic-key]',
     async (containerKey) => {
@@ -269,10 +271,10 @@ describe('aggregateSchema — Object.prototype member name as a top-level `type`
 });
 
 // Sibling top-level describe (not nested above) so its line count doesn't push that describe
-// past this repo's max-lines-per-function limit — item 2: an MCP server's own tool_use `input`
-// must collapse onto [dynamic-key], but a built-in tool's `input` (Bash, Read, ...) must keep
-// recording its own parameter names, since that can only be judged from the sibling `name`
-// field, not from the `input` key itself.
+// past this repo's max-lines-per-function limit — item 2: a third-party tool's own tool_use `input`
+// (an MCP server's, here) must collapse onto [dynamic-key], but a built-in tool's `input` (Bash,
+// Read, ...) must keep recording its own parameter names, since that can only be judged from the
+// sibling `name` field, not from the `input` key itself.
 describe('aggregateSchema — MCP tool_use input is opaque, built-in tool input is not', () => {
   function toolUseLine(name: string, input: Record<string, unknown>): Record<string, unknown> {
     return {
@@ -379,7 +381,8 @@ async function recordedPaths(line: Record<string, unknown>): Promise<string[]> {
 // Sibling top-level describe (not nested above): a tool call is recognised by its own `name`, never
 // by the `type` of the line that carries it. Claude Code keeps adding line kinds that mirror a call
 // (`tool_use` block, `call-started`, ...) and a `type` allowlist fails open on the first kind it has
-// not heard of — so none of these cases may depend on `type`.
+// not heard of — so none of these cases may depend on `type`. (How an unlisted name of any spelling
+// fails closed, and what a non-string name does, is unlistedToolInput.test.ts.)
 describe('aggregateSchema — tool-call guards are judged from `name`, whatever the line type', () => {
   /** A standalone line carrying a tool call's `name` + `input` at the top level; no `type` key at all when undefined. */
   function standaloneCall(type: string | undefined, name: string, input: Record<string, unknown>) {
@@ -422,11 +425,12 @@ describe('aggregateSchema — tool-call guards are judged from `name`, whatever 
   });
 
   it.each(['mcp_server', 'MCP__acme__tool'])(
-    'keeps the input names of a record whose name %j lacks the exact mcp__ prefix',
+    'collapses the input names of a record whose name %j is not exactly a built-in tool name',
     async (name) => {
       const paths = await recordedPaths(standaloneCall(UNSEEN_LINE_KIND, name, { command: 'ls' }));
 
-      expect(paths).toContain('input.command');
+      expect(paths).toContain(INPUT_DYNAMIC_PATH);
+      expect(paths).not.toContain('input.command');
     },
   );
 });

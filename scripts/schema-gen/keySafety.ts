@@ -30,16 +30,19 @@
  *    its children. See `KNOWN_DYNAMIC_KEY_CONTAINERS` and `OPAQUE_KEY_CONTAINERS`.
  *  - A key can be a normal, safe, widely-shared field name (`input`) whose value is only
  *    untrusted third-party content *sometimes* — depending on a SIBLING field's value, not on
- *    the key or its container at all. A tool call's `input` holds a built-in tool's own
- *    well-known parameters (Bash's `command`, Read's `file_path`) when the sibling `name` is a
- *    built-in tool, but an MCP server's own arbitrary parameter names when `name` was minted by
- *    that server (`mcp__<server>__<tool>`). The call is recognised by that `name` alone,
- *    whatever the `type` of the line that carries it — a `message.content[]` tool_use block, a
- *    standalone `call-started` line, or a line kind Claude Code has not written yet. A `type`
- *    allowlist fails open on the first kind it does not list (Claude Code 2.1.353's
+ *    the key or its container at all. A tool call's `input` holds the tool's own parameter names,
+ *    and only Claude Code's own built-in tools (`BUILT_IN_TOOL_NAMES`: Bash's `command`, Read's
+ *    `file_path`) have a vocabulary this repo can vouch for. Every other tool chose its own — an
+ *    MCP server's `mcp__<server>__<tool>`, a bare MCP-connector tool name, a name the model made
+ *    up — so the rule is a positive list on the sibling `name` that FAILS CLOSED: a string `name`
+ *    outside the list collapses `input`. Recognising the third-party side instead (the `mcp__`
+ *    prefix) failed open on every spelling it did not know. The call is recognised by that `name`
+ *    alone, whatever the `type` of the line that carries it — a `message.content[]` tool_use
+ *    block, a standalone `call-started` line, or a line kind Claude Code has not written yet. A
+ *    `type` allowlist fails open on the first kind it does not list (Claude Code 2.1.353's
  *    `call-started` leaked MCP parameter names exactly that way); a name check does not. Neither
  *    `isSchemaLikeKey` nor `isKnownDynamicKeyContainer` can see a sibling field, so this needs
- *    its own check; see `isMcpToolUseInputKey`.
+ *    its own check; see `isUnlistedToolInputKey`.
  *  - A key can name a documented field whose CHILDREN are third-party: the top-level `mcpMeta`
  *    of a `user` line that carries an MCP tool result. Only three children are documented
  *    (`_meta`, `structuredContent`, `structuredContentOmitted`); any other one is a name the MCP
@@ -57,6 +60,8 @@
  * guardParity.test.ts feeds the same lines through both modules to prove they still agree. That
  * matrix is example-based: add a case there for every new rule.
  */
+
+import { BUILT_IN_TOOL_NAMES } from './builtInTools';
 
 /**
  * Matches a plain JS identifier: starts with a letter, `_`, or `$`, followed by up to 63 more
@@ -119,6 +124,11 @@ export const KNOWN_DYNAMIC_KEY_CONTAINERS: ReadonlySet<string> = new Set([
   'trackedFileBackups', // snapshot.trackedFileBackups — keyed by the real tracked filename
   'artifacts', // keyed by an artifact id/name
   '_meta', // mcpMeta._meta — MCP metadata map, keyed by arbitrary MCP-defined keys
+  // `input.args` of the built-in Skill / Workflow tools — a free-form map of the caller's own
+  // argument names (a Workflow run's `args` is an object keyed by whatever its author declared;
+  // a Skill's is a plain string today). The built-in's `input` keeps its own parameter names
+  // literal, so without this entry the children of `args` would be recorded one by one.
+  'args',
 ]);
 
 /**
@@ -135,6 +145,11 @@ export const KNOWN_DYNAMIC_KEY_CONTAINERS: ReadonlySet<string> = new Set([
  *    `properties` object found lives at one of those two paths and is either empty or matches a
  *    JSON-Schema property-definition shape (`type`/`description`/`enum`/`items`/`anyOf`/
  *    `oneOf`) — no other use of a `properties` key exists in the scanned corpus.
+ *  - `response` — `attachment.response`, which pairs with `attachment.toolName`: an object, empty
+ *    in every real line so far, whose nested `hookSpecificOutput.updatedMCPToolOutput` would
+ *    carry an MCP tool's own result shape. Left literal, it would record
+ *    `attachment.response.hookSpecificOutput.updatedMCPToolOutput.<key>` on the first line that
+ *    fills it.
  *
  * Mechanically this feeds the exact same `isKnownDynamicKeyContainer` check as
  * `KNOWN_DYNAMIC_KEY_CONTAINERS` above (the walker never recurses past a collapsed key either
@@ -147,31 +162,49 @@ export const OPAQUE_KEY_CONTAINERS: ReadonlySet<string> = new Set([
   'wireIngestContext',
   'structuredContent',
   'properties',
+  'response',
 ]);
 
 export function isKnownDynamicKeyContainer(key: string): boolean {
   return KNOWN_DYNAMIC_KEY_CONTAINERS.has(key) || OPAQUE_KEY_CONTAINERS.has(key);
 }
 
-const MCP_TOOL_NAME_PREFIX = 'mcp__';
-
 /**
- * True when `key` is the `input` of a tool call whose `name` was minted by an MCP server
- * (`mcp__<server>__<tool>`). An MCP server defines its own tool parameter names — exactly as
- * untrusted/third-party as `structuredContent`'s fields — but `input` is an ordinary field name
- * every tool call has, including a BUILT-IN tool's (Bash's `command`, Read's `file_path`), whose
- * own parameter names must keep recording normally. That makes this judgeable only from a
- * SIBLING field's value (`name`), never from `key`'s own name or shape the way
- * `isKnownDynamicKeyContainer`/`isSchemaLikeKey` above can — so callers pass the object `key` was
- * read from as `container` alongside `key` itself.
+ * True when `key` is the `input` of a tool call whose `name` is a string outside
+ * `BUILT_IN_TOOL_NAMES` (builtInTools.ts) or that names an MCP `server_name` — an MCP server's
+ * `mcp__<server>__<tool>`, a bare MCP-connector tool name, a name the model made up, a built-in
+ * nobody has listed yet. Such a tool
+ * defines its own parameter names — exactly as untrusted/third-party as `structuredContent`'s
+ * fields — but `input` is an ordinary field name every tool call has, including a BUILT-IN
+ * tool's (Bash's `command`, Read's `file_path`), whose own parameter names must keep recording
+ * normally. That makes this judgeable only from a SIBLING field's value (`name`), never from
+ * `key`'s own name or shape the way `isKnownDynamicKeyContainer`/`isSchemaLikeKey` above can — so
+ * callers pass the object `key` was read from as `container` alongside `key` itself.
  *
- * Judged from the sibling `name` alone, whatever the line's `type`: a `message.content[]`
- * tool_use block, a standalone `call-started` line and a line kind Claude Code has not written
- * yet all carry the same `name` + `input` pair, and a `type` allowlist fails open on the first
- * kind it does not list.
+ * FAILS CLOSED: the list names the vouched-for side, so a spelling nobody has met collapses
+ * instead of leaking (a check on the third-party side, the `mcp__` prefix, would miss every bare
+ * name). The match is exact and case-sensitive. A record whose `name` is not a string (or that
+ * has none) is no tool call this rule can judge: its `input` is an ordinary field.
+ *
+ * One more sibling overrides the list: a string `server_name`. The API's MCP connector writes an
+ * `mcp_tool_use` block with the server in `server_name` and only the server's own BARE tool name
+ * in `name`, and that name can equal a built-in's (`Bash`); the name alone cannot clear it, so a
+ * string `server_name` collapses `input` whatever `name` says (even a missing one). A
+ * `server_name` that is not a string marks nothing.
+ *
+ * Judged from the siblings alone, whatever the line's `type`: a `message.content[]` tool_use
+ * block, a standalone `call-started` line, an `mcp_tool_use` block and a line kind Claude Code
+ * has not written yet all carry the same `name` + `input` pair, and a `type` allowlist fails open
+ * on the first kind it does not list.
  */
-export function isMcpToolUseInputKey(container: Record<string, unknown>, key: string): boolean {
-  return key === 'input' && typeof container.name === 'string' && container.name.startsWith(MCP_TOOL_NAME_PREFIX);
+export function isUnlistedToolInputKey(container: Record<string, unknown>, key: string): boolean {
+  if (key !== 'input') {
+    return false;
+  }
+  if (typeof container.server_name === 'string') {
+    return true;
+  }
+  return typeof container.name === 'string' && !BUILT_IN_TOOL_NAMES.has(container.name);
 }
 
 const STRUCTURED_OUTPUT_TOOL_NAME = 'StructuredOutput';
@@ -180,14 +213,18 @@ const STRUCTURED_OUTPUT_ATTACHMENT_TYPE = 'structured_output';
 /**
  * True when `key` holds the caller-defined result of a structured-output request: the `input` of
  * the built-in `StructuredOutput` tool call (recognised by its sibling `name`, whatever the line's
- * `type` — see `isMcpToolUseInputKey`), or the `data` of the `structured_output` attachment that
+ * `type` — see `isUnlistedToolInputKey`), or the `data` of the `structured_output` attachment that
  * echoes it (workflow and subagent runs; both shapes predate 2.1.280). Both are a JSON
  * schema someone else wrote, so their field names are project vocabulary — a real run added about
  * 25 business-domain names of a private project to the committed observations and
- * TypeScript reference, though every value was redacted. Like isMcpToolUseInputKey above, `input`
+ * TypeScript reference, though every value was redacted. Like isUnlistedToolInputKey above, `input`
  * and `data` are ordinary field names elsewhere (Bash's own parameters, other attachments), so
  * this is judgeable only from a SIBLING field (`name` for `input`, `type` for the attachment's
  * `data`), never from `key` alone.
+ *
+ * `StructuredOutput` is not in `BUILT_IN_TOOL_NAMES`, so `isUnlistedToolInputKey` already collapses
+ * its `input`; the `input` branch stays anyway, so that listing the name some day (it IS a Claude
+ * Code tool) could not un-collapse a caller-defined schema.
  *
  * The `data` branch is the one guard in this file that is still keyed on a `type`: that attachment
  * has no sibling `name` to key on, so a different attachment type that carried the same payload
@@ -235,16 +272,17 @@ export function isUnknownMcpMetaChild(key: string): boolean {
 /**
  * True when the value at `key`, read off `container`, is a map whose OWN child keys are all
  * untrusted content: a known dynamic-key/opaque container by NAME (`isKnownDynamicKeyContainer`),
- * or — judged from `container`'s sibling fields, whatever the line's `type` — a tool call's
- * `input` minted by an MCP server (`isMcpToolUseInputKey`) or a structured-output payload
- * (`isStructuredOutputPayloadKey`). `container` is the object `key` was read from; with none,
- * only the name rule can apply. The result becomes the `forceDynamicKey` of the walker's next
- * `ChildKeyPosition`.
+ * or — judged from `container`'s sibling fields, whatever the line's `type` — the `input` of a
+ * tool call that is not a listed built-in (`isUnlistedToolInputKey`) or a structured-output
+ * payload (`isStructuredOutputPayloadKey`). `container` is the object `key` was read from; with
+ * none, only the name rule can apply. The result becomes the `forceDynamicKey` of the walker's
+ * next `ChildKeyPosition`.
  */
 export function hasOpaqueChildren(container: Record<string, unknown> | undefined, key: string): boolean {
   return (
     isKnownDynamicKeyContainer(key) ||
-    (container !== undefined && (isMcpToolUseInputKey(container, key) || isStructuredOutputPayloadKey(container, key)))
+    (container !== undefined &&
+      (isUnlistedToolInputKey(container, key) || isStructuredOutputPayloadKey(container, key)))
   );
 }
 

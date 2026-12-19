@@ -32,10 +32,11 @@ import {
  * `attachment.tools.[].schema.input_schema.properties.<param>` path collapses the same way a
  * fresh run would), and the top-level `mcpMeta` rule (a child outside keySafety.ts's
  * `MCP_META_KNOWN_CHILDREN` folds onto `mcpMeta.[dynamic-key]` — see `foldUnknownMcpMetaChild`).
- * `isMcpToolUseInputKey` is the exception: it needs the SIBLING `name` value on the same
+ * `isUnlistedToolInputKey` is the exception: it needs the SIBLING `name` value on the same
  * original object (whatever the `type` of the line carrying it), which a flattened path no
- * longer carries, so a legacy path already committed under a built-in tool's `input` and one
- * committed under an MCP tool's `input` are indistinguishable from the path alone. Only ONE such
+ * longer carries, so a legacy path already committed under a listed built-in tool's `input` and
+ * one committed under any other tool's `input` (an MCP server's, a bare unlisted name) are
+ * indistinguishable from the path alone. Only ONE such
  * shape is reconciled below: the assistant's `message.content.[].input.<leaf>`. A leaked
  * top-level `input.<leaf>` path of another line kind (for example a `call-started` line) in an
  * old committed baseline is NOT reconciled; the remedy is procedural, not code — revert the
@@ -45,17 +46,18 @@ import {
  * Rather than leaving every such path exactly as committed forever, `sanitizeBaseline` also takes
  * the FRESH run's own model (`generate.ts` already has it before this call, from the same
  * `aggregateSchema` pass that produces the run merged in right after) and cross-checks against
- * it: a fresh pass applies the real `isMcpToolUseInputKey` check at observation time, off the
- * real sibling `name` field, so a built-in tool's own parameter (e.g. Bash's `command`) is
- * re-recorded literally, at that exact path, on every run that exercises it — while an MCP tool's
- * own parameter is not (it collapses onto `message.content.[].input.[dynamic-key]` instead). A
- * legacy `message.content.[].input.<leaf>` path this run's fresh model re-observed literally is
- * therefore still a real, currently-recording built-in-tool field and stays; one it did NOT
- * re-observe collapses the same way (see `reconcileToolUseInputPath` below), merged via
- * `mergeFieldObservation` into whatever the collapsed path already accumulated. The one remaining
- * gap: a built-in tool's parameter this particular run's corpus simply didn't happen to exercise
- * collapses too, indistinguishable from a genuine legacy MCP leak until some future run
- * re-observes it — an acceptable trade against carrying every MCP leak forward forever.
+ * it: a fresh pass applies the real `isUnlistedToolInputKey` check at observation time, off the
+ * real sibling `name` field, so a listed built-in tool's own parameter (e.g. Bash's `command`) is
+ * re-recorded literally, at that exact path, on every run that exercises it — while the parameter
+ * of any other tool (an MCP server's, or a bare name nobody listed) is not (it collapses onto
+ * `message.content.[].input.[dynamic-key]` instead). A legacy `message.content.[].input.<leaf>`
+ * path this run's fresh model re-observed literally is therefore still a real, currently-recording
+ * built-in-tool field and stays; one it did NOT re-observe collapses the same way (see
+ * `reconcileToolUseInputPath` below), merged via `mergeFieldObservation` into whatever the
+ * collapsed path already accumulated. The one remaining gap: a built-in tool's parameter this
+ * particular run's corpus simply didn't happen to exercise collapses too, indistinguishable from a
+ * genuine legacy third-party leak until some future run re-observes it — an acceptable trade
+ * against carrying every such leak forward forever.
  */
 
 /**
@@ -127,15 +129,15 @@ function sanitizePath(path: string): string {
 
 /** Flattened-path prefix of an assistant `message.content[]` block's `input` — the ONLY `input.*`
  * shape this module reconciles against the fresh run (`reconcileToolUseInputPath`).
- * `isMcpToolUseInputKey` (keySafety.ts) judges it from the block's sibling `name`, whatever the
+ * `isUnlistedToolInputKey` (keySafety.ts) judges it from the block's sibling `name`, whatever the
  * block's `type`, which `sanitizePath` above can't re-derive from a bare dotted path alone. A
  * top-level `input.<leaf>` path of another line kind is not covered; see the module doc comment
  * for the remedy. */
 const TOOL_USE_INPUT_PATH_PREFIX = `message.content.${ARRAY_PATH_SEGMENT}.input.`;
 
 /** True when `path` is exactly one segment below a `message.content[].input` field —
- * where a built-in tool's own parameter name and a legacy MCP server's own parameter name are
- * indistinguishable from the path alone. Excludes a path `sanitizePath` already collapsed onto
+ * where a listed built-in tool's own parameter name and a legacy third-party tool's own parameter
+ * name are indistinguishable from the path alone. Excludes a path `sanitizePath` already collapsed onto
  * DYNAMIC_KEY_SEGMENT for an unrelated reason (an opaque id, an Object.prototype member, ...) —
  * nothing further to reconcile there. */
 function isLegacyToolUseInputLeaf(path: string): boolean {

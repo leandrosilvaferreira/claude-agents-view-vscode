@@ -162,9 +162,10 @@ describe('sanitizeBaseline — Object.prototype member names stay safe', () => {
 // Sibling top-level describe (not nested above) so its line count doesn't push that describe
 // past this repo's max-lines-per-function limit — item 2: `properties` now shares the same
 // opaque-container set as `structuredContent` (keySafety.ts's OPAQUE_KEY_CONTAINERS), so a
-// legacy JSON-Schema properties path collapses the same way. The MCP tool_use `input` rule still
-// can't be re-applied from the path alone (a flattened path has no sibling `name` left to
-// consult) — but `sanitizeBaseline` now also takes the fresh run's own model and reconciles
+// legacy JSON-Schema properties path collapses the same way. The tool_use `input` rule (any
+// name outside the built-in list) still can't be re-applied from the path alone (a flattened path
+// has no sibling `name` left to consult) — but `sanitizeBaseline` now also takes the fresh run's
+// own model and reconciles
 // against it (reconcileToolUseInputPath in sanitizeBaseline.ts) instead of leaving every such
 // path exactly as committed forever.
 describe('sanitizeBaseline — OPAQUE_KEY_CONTAINERS (item 2)', () => {
@@ -182,6 +183,20 @@ describe('sanitizeBaseline — OPAQUE_KEY_CONTAINERS (item 2)', () => {
     const fields = sanitized.types.user.fields;
     expect(fields['attachment.tools.[].schema.input_schema.properties.[dynamic-key]']).toBeDefined();
     expect(fields['attachment.tools.[].schema.input_schema.properties.repo_owner']).toBeUndefined();
+  });
+
+  it.each([
+    ['attachment', 'attachment.response.repo_owner', 'attachment.response.[dynamic-key]'],
+    ['call-started', 'input.args.repo_owner', 'input.args.[dynamic-key]'],
+  ])('collapses a legacy child of the newly listed container in %s (%s) onto %s', (bucket, legacyPath, collapsed) => {
+    const baseline = makeModel({
+      types: { [bucket]: makeTypeObservation({ fields: { [legacyPath]: makeField({ presentCount: 4 }) } }) },
+    });
+
+    const fields = sanitizeBaseline(baseline).types[bucket].fields;
+
+    expect(fields[collapsed]).toEqual(makeField({ presentCount: 4 }));
+    expect(fields[legacyPath]).toBeUndefined();
   });
 });
 

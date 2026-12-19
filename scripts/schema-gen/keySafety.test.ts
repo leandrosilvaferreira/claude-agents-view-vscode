@@ -1,12 +1,13 @@
 import { describe, it, expect } from 'vitest';
+import { BUILT_IN_TOOL_NAMES } from './builtInTools';
 import {
   collapsesChildKey,
   hasOpaqueChildren,
   isKnownDynamicKeyContainer,
-  isMcpToolUseInputKey,
   isSchemaLikeKey,
   isStructuredOutputPayloadKey,
   isUnknownMcpMetaChild,
+  isUnlistedToolInputKey,
   MCP_META_KNOWN_CHILDREN,
 } from './keySafety';
 
@@ -112,6 +113,8 @@ describe('isKnownDynamicKeyContainer', () => {
     'wireIngestContext',
     'structuredContent',
     'properties',
+    'response', // attachment.response: the hook reply that pairs with attachment.toolName
+    'args', // input.args: a free-form map of a tool caller's own arguments
   ])('flags the known dynamic-key-map or opaque field %j', (key) => {
     expect(isKnownDynamicKeyContainer(key)).toBe(true);
   });
@@ -127,54 +130,99 @@ describe('isKnownDynamicKeyContainer', () => {
 // A tool call is recognised by its own `name` (+ `input`), never by the `type` of the line that
 // carries it: Claude Code keeps adding line kinds that mirror a call (a `tool_use` block, a
 // standalone `call-started` line, ...) and a `type` allowlist fails open on the first kind it has
-// not heard of. So every case below is judged from `name` alone, whatever `type` says.
+// not heard of. So every case below is judged from `name` alone, whatever `type` says. And the
+// verdict is a positive list (BUILT_IN_TOOL_NAMES): a string name outside it is third-party, however
+// it is spelled — with the `mcp__` prefix, bare, or in a case nobody has seen.
 const MCP_NAME = 'mcp__acme__create_thing';
+const UNLISTED_NAME = 'AcmeLookup'; // a bare name nobody listed: no `mcp__` prefix to key on
 const STRUCTURED_OUTPUT_NAME = 'StructuredOutput';
 const UNSEEN_LINE_KIND = 'future-call-kind';
+const MCP_CONNECTOR_BLOCK = 'mcp_tool_use'; // the API MCP connector's block: a bare name plus a `server_name`
 
 // Sibling top-level describe (not nested above) so its line count doesn't push that describe
 // past this repo's max-lines-per-function limit — same reasoning as the Finding A/B/C blocks.
-describe('isMcpToolUseInputKey', () => {
+describe('isUnlistedToolInputKey', () => {
+  it.each([...BUILT_IN_TOOL_NAMES])('does not flag `input` under the built-in tool %s, whatever the type', (name) => {
+    expect(isUnlistedToolInputKey({ type: 'tool_use', name }, 'input')).toBe(false);
+    expect(isUnlistedToolInputKey({ type: UNSEEN_LINE_KIND, name }, 'input')).toBe(false);
+    expect(isUnlistedToolInputKey({ name }, 'input')).toBe(false);
+  });
+
   it.each([
     ['a tool_use block', { type: 'tool_use', name: MCP_NAME }],
     ['a call-started line', { type: 'call-started', name: MCP_NAME }],
     ['a record of a non-tool type', { type: 'text', name: MCP_NAME }],
     ['a record of a line kind nobody has seen yet', { type: UNSEEN_LINE_KIND, name: MCP_NAME }],
     ['a record with no type at all', { name: MCP_NAME }],
-  ])('flags `input` under %s whose name was minted by an MCP server', (_label, container) => {
-    expect(isMcpToolUseInputKey(container, 'input')).toBe(true);
+    [
+      'an mcp_tool_use block, which carries a server_name instead of a prefix',
+      { type: MCP_CONNECTOR_BLOCK, server_name: 'acme', name: UNLISTED_NAME },
+    ],
+  ])('flags `input` under %s whose name is not a built-in', (_label, container) => {
+    expect(isUnlistedToolInputKey(container, 'input')).toBe(true);
   });
 
-  it.each(['Bash', 'Read', 'Edit'])('does not flag `input` under the built-in tool %s, whatever the type', (name) => {
-    expect(isMcpToolUseInputKey({ type: 'tool_use', name }, 'input')).toBe(false);
-    expect(isMcpToolUseInputKey({ type: UNSEEN_LINE_KIND, name }, 'input')).toBe(false);
+  // A connector block names its server in `server_name` and carries only the server's bare tool
+  // name, which can equal a built-in's (`Bash`): the name alone cannot clear it.
+  it.each([
+    ['a listed built-in name', 'Bash'],
+    ['an unlisted name', UNLISTED_NAME],
+    ['a name that is not a string', 42],
+    ['no name at all', undefined],
+  ])('flags `input` of a record with a string server_name and %s', (_label, name) => {
+    expect(isUnlistedToolInputKey({ type: MCP_CONNECTOR_BLOCK, server_name: 'acme', name }, 'input')).toBe(true);
+    expect(isUnlistedToolInputKey({ server_name: '', name }, 'input')).toBe(true);
   });
 
-  it.each(['mcp_server', 'mcp_', 'MCP__acme__tool', 'xmcp__acme__tool', ' mcp__acme__tool', ''])(
-    'does not flag `input` when the name %j lacks the exact mcp__ prefix',
-    (name) => {
-      expect(isMcpToolUseInputKey({ type: 'tool_use', name }, 'input')).toBe(false);
+  it.each([[42], [undefined], [null], [['acme']], [{ name: 'acme' }]])(
+    'judges `input` by name alone when server_name is not a string (%j)',
+    (serverName) => {
+      expect(isUnlistedToolInputKey({ type: 'tool_use', name: 'Bash', server_name: serverName }, 'input')).toBe(false);
+      expect(isUnlistedToolInputKey({ type: 'tool_use', name: UNLISTED_NAME, server_name: serverName }, 'input')).toBe(
+        true,
+      );
     },
   );
 
-  it.each([[42], [undefined], [null], [['mcp__acme__tool']], [{ startsWith: 'mcp__' }]])(
-    'does not flag `input` when the name is not a string (%j)',
+  it.each([
+    MCP_NAME,
+    UNLISTED_NAME,
+    'mcp_server',
+    'MCP__acme__tool',
+    'bash', // the list is case-sensitive: this is not Bash
+    'BASH',
+    'Bash ', // nor is a name with stray whitespace
+    ' Bash',
+    STRUCTURED_OUTPUT_NAME, // built-in, but its input is a caller-defined schema, so it is not listed
+    '',
+  ])('flags `input` when the name %j is not exactly a built-in tool name', (name) => {
+    expect(isUnlistedToolInputKey({ type: 'tool_use', name }, 'input')).toBe(true);
+  });
+
+  it.each([[42], [undefined], [null], [['Bash']], [{ startsWith: 'mcp__' }]])(
+    'does not flag `input` when the name is not a string (%j) — the record is no tool call to judge',
     (name) => {
-      expect(isMcpToolUseInputKey({ type: 'tool_use', name }, 'input')).toBe(false);
+      expect(isUnlistedToolInputKey({ type: 'tool_use', name }, 'input')).toBe(false);
     },
   );
 
-  it.each(['name', 'id', 'toolUseId', 'data'])(
-    'does not flag the sibling key %j, even under an MCP-named record',
+  it('does not flag `input` on a record that has no name at all', () => {
+    expect(isUnlistedToolInputKey({ type: 'tool_use' }, 'input')).toBe(false);
+  });
+
+  it.each(['name', 'id', 'toolUseId', 'data', 'input_schema', 'Input', 'server_name'])(
+    'does not flag the sibling key %j, even under a record with an unlisted name',
     (key) => {
-      expect(isMcpToolUseInputKey({ type: 'call-started', name: MCP_NAME }, key)).toBe(false);
+      expect(isUnlistedToolInputKey({ type: 'call-started', name: MCP_NAME }, key)).toBe(false);
     },
   );
 });
 
 // The result of a structured-output request is a JSON schema someone else wrote, so its field
 // names are project vocabulary — judgeable only from a SIBLING field (`name` / `type`), like the
-// MCP case above.
+// unlisted-tool rule above. StructuredOutput is not a listed built-in, so that rule collapses its
+// `input` already; this one stays explicit (and owns the attachment `data`), so listing the name
+// later could never un-collapse a caller-defined schema.
 describe('isStructuredOutputPayloadKey', () => {
   const structuredOutputAttachment = { type: 'structured_output', toolUseID: 'toolu_1' };
 
@@ -248,7 +296,7 @@ describe('mcpMeta children allowlist', () => {
 // per-module suites test each module's own position tracking, guardParity.test.ts proves the two
 // agree through these two functions.
 describe('hasOpaqueChildren', () => {
-  it.each(['answers', 'wireToolInputs', '_meta', 'properties'])(
+  it.each(['answers', 'wireToolInputs', '_meta', 'properties', 'response', 'args'])(
     'flags the known container %j by its name alone, with or without a container to read',
     (key) => {
       expect(hasOpaqueChildren(undefined, key)).toBe(true);
@@ -258,6 +306,8 @@ describe('hasOpaqueChildren', () => {
 
   it('flags a tool call `input` by its sibling name and a structured_output attachment `data` by its type', () => {
     expect(hasOpaqueChildren({ name: MCP_NAME }, 'input')).toBe(true);
+    expect(hasOpaqueChildren({ name: UNLISTED_NAME }, 'input')).toBe(true);
+    expect(hasOpaqueChildren({ name: 'Bash', server_name: 'acme' }, 'input')).toBe(true);
     expect(hasOpaqueChildren({ name: STRUCTURED_OUTPUT_NAME }, 'input')).toBe(true);
     expect(hasOpaqueChildren({ type: 'structured_output' }, 'data')).toBe(true);
   });

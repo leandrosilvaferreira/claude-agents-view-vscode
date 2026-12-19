@@ -131,6 +131,8 @@ describe('redact', () => {
     'wireIngestContext',
     'structuredContent',
     'properties',
+    'response',
+    'args',
   ])(
     'redacts a bare, identifier-shaped child key under the known dynamic-key container %j instead of keeping it literally',
     (containerKey) => {
@@ -315,8 +317,9 @@ describe('redact — opaque containers collapse at every depth (item 2)', () => 
   });
 });
 
-// Sibling top-level describe (not nested above) — item 2: an MCP server's own tool_use `input`
-// is opaque, but a built-in tool's `input` (Bash, Read, ...) must keep its parameter names.
+// Sibling top-level describe (not nested above) — item 2: a third-party tool's own tool_use `input`
+// (an MCP server's, here) is opaque, but a built-in tool's `input` (Bash, Read, ...) must keep its
+// parameter names.
 describe('redact — MCP tool_use input is opaque, built-in tool input is not (item 2)', () => {
   function toolUseLine(name: string, input: Record<string, unknown>) {
     return {
@@ -394,7 +397,8 @@ const UNSEEN_LINE_KIND = 'future-call-kind';
 // Sibling top-level describe (not nested above): a tool call is recognised by its own `name`, never
 // by the `type` of the line that carries it. Claude Code keeps adding line kinds that mirror a call
 // (`tool_use` block, `call-started`, ...) and a `type` allowlist fails open on the first kind it has
-// not heard of — so none of these cases may depend on `type`.
+// not heard of — so none of these cases may depend on `type`. (How an unlisted name of any spelling
+// fails closed, and what a non-string name does, is unlistedToolInput.test.ts.)
 describe('redact — tool-call guards are judged from `name`, whatever the line type', () => {
   /** A standalone line carrying a tool call's `name` + `input` at the top level; no `type` key at all when undefined. */
   function standaloneCall(type: string | undefined, name: string, input: Record<string, unknown>) {
@@ -436,11 +440,12 @@ describe('redact — tool-call guards are judged from `name`, whatever the line 
   });
 
   it.each(['mcp_server', 'MCP__acme__tool'])(
-    'keeps the input names of a record whose name %j lacks the exact mcp__ prefix',
+    'redacts the input names of a record whose name %j is not exactly a built-in tool name',
     (name) => {
-      const result = redact(standaloneCall(UNSEEN_LINE_KIND, name, { command: 'ls' }));
+      const keys = Object.keys(redact(standaloneCall(UNSEEN_LINE_KIND, name, { command: 'ls' })).input);
 
-      expect(Object.keys(result.input)).toEqual(['command']);
+      expect(keys).toHaveLength(1);
+      expect(keys[0]).toMatch(/^Sample key \d+$/);
     },
   );
 });
