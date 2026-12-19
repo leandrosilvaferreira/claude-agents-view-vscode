@@ -43,16 +43,35 @@ JSONL format — a deliberate Tolerant Reader (see
    NAME taken from a free-form third-party payload (a tool's parameter names, a
    structured-output schema, project words) is copied literally into
    `scripts/schema-gen/schema-observations.json`, `src/generated/transcriptShapes.ts` and, as
-   JSON keys, the fixtures in `src/test/fixtures/schema-corpus/**` (no depth cap there: review
-   their keys, not only their values), and this repo is public. Read the added lines of the
-   diff of those files (`npm run schema:drift` lists every property of a new interface in the
-   shapes file) for vocabulary that is not Claude Code's own — typically a run of unrelated
-   names under one path, e.g. `repo_owner`, `issue_body` under an `acme__lookup` tool's
-   `input`. A grep for words you already know does not catch a new kind of line; reading the
-   new keys does. On a hit, do not commit: `git checkout` the files step 2 rewrote (the
-   generator merges onto the committed observations, so regenerating over a leaky run keeps
-   the leaked keys), extend the guards in `scripts/schema-gen/keySafety.ts`, then regenerate.
-   See `.claude/memory/architecture-schema-gen-freeform-payloads-leak-vocabulary.md`.
+   JSON keys, the fixtures in `src/test/fixtures/schema-corpus/**`, and this repo is public.
+   Read the NEW keys of all three for vocabulary that is not Claude Code's own — typically a
+   run of unrelated names under one path, e.g. `repo_owner`, `issue_body` under an
+   `acme__lookup` tool's `input`. A grep for words you already know does not catch a new kind
+   of line; reading the new keys does.
+   - **Fixtures are where a new kind of line leaks first.** `git diff` does not show untracked
+     files, and every new line kind adds a new untracked fixture file. Run
+     `git add -N src/test/fixtures/schema-corpus` before diffing (or read the untracked
+     fixtures in full), then read the fixture KEYS, not only the values. Fixtures have no
+     field-depth cap, so they carry keys the other two files never record.
+   - **`npm run schema:drift` is a partial list of new keys.** It prints every property of a
+     new interface in the shapes file, but not line types filed under `unknownTypes` (the
+     reference renders only known types), not keys deeper than the generator's field-depth
+     cap, and not a property whose type union Prettier wraps over several lines (the parser
+     skips it; see the `shortcut:` note in `schemaDrift.ts`). It complements the diff of
+     `schema-observations.json` and the fixtures; it does not replace reading them.
+   - **Built-in tools only.** A tool's `input` keys are kept literally only for the built-in
+     tool names in the built-in tool-name allowlist in `scripts/schema-gen/builtInTools.ts`. If
+     `input.[dynamic-key]` grows for a tool that really is a new Claude Code built-in, add its
+     name there, after checking it is Claude Code's own tool.
+   - **On a hit, do not commit.** Undo the intent-to-add with
+     `git reset -q src/test/fixtures/schema-corpus` (otherwise `git checkout` empties the new
+     fixtures instead of removing them and `git clean` skips them), `git checkout` the files
+     step 2 rewrote (the generator merges onto the committed observations, so regenerating
+     over a leaky run keeps the leaked keys), and run
+     `git clean -fd src/test/fixtures/schema-corpus` to drop the leaky run's untracked
+     fixtures, after checking that `git status` shows only the generator's new fixtures
+     there. Then extend the guards in `scripts/schema-gen/keySafety.ts` and regenerate. See
+     `.claude/memory/architecture-schema-gen-freeform-payloads-leak-vocabulary.md`.
 
 4. **Read the report, but judge each field — don't file all of them.** Most listed
    fields are expected noise. `LogEntry` is a narrow Tolerant-Reader ACL that only
