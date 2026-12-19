@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
+  collapsesChildKey,
+  hasOpaqueChildren,
   isKnownDynamicKeyContainer,
   isMcpToolUseInputKey,
   isSchemaLikeKey,
@@ -239,5 +241,66 @@ describe('mcpMeta children allowlist', () => {
     '',
   ])('treats %j as a third-party child', (key) => {
     expect(isUnknownMcpMetaChild(key)).toBe(true);
+  });
+});
+
+// The one composition of the guards above that fieldWalker.ts and redact.ts both call — the
+// per-module suites test each module's own position tracking, guardParity.test.ts proves the two
+// agree through these two functions.
+describe('hasOpaqueChildren', () => {
+  it.each(['answers', 'wireToolInputs', '_meta', 'properties'])(
+    'flags the known container %j by its name alone, with or without a container to read',
+    (key) => {
+      expect(hasOpaqueChildren(undefined, key)).toBe(true);
+      expect(hasOpaqueChildren({ name: 'Bash' }, key)).toBe(true);
+    },
+  );
+
+  it('flags a tool call `input` by its sibling name and a structured_output attachment `data` by its type', () => {
+    expect(hasOpaqueChildren({ name: MCP_NAME }, 'input')).toBe(true);
+    expect(hasOpaqueChildren({ name: STRUCTURED_OUTPUT_NAME }, 'input')).toBe(true);
+    expect(hasOpaqueChildren({ type: 'structured_output' }, 'data')).toBe(true);
+  });
+
+  it('keeps a built-in tool input and an ordinary field literal', () => {
+    expect(hasOpaqueChildren({ name: 'Bash' }, 'input')).toBe(false);
+    expect(hasOpaqueChildren({ type: 'user' }, 'message')).toBe(false);
+  });
+
+  it('applies only the name rule when there is no container to read siblings from', () => {
+    expect(hasOpaqueChildren(undefined, 'input')).toBe(false);
+  });
+});
+
+describe('collapsesChildKey', () => {
+  const UNDOCUMENTED_CHILD = 'resource_list';
+
+  it('keeps a plain identifier in a neutral position', () => {
+    expect(collapsesChildKey('command', {})).toBe(false);
+  });
+
+  it.each(['Is this a question?', 'toolu_01AbCdEfGhIjKlMnOpQrStUv', '__proto__', ''])(
+    'collapses %j in every position, since it fails the identifier shape',
+    (key) => {
+      expect(collapsesChildKey(key, {})).toBe(true);
+      expect(collapsesChildKey(key, { isMcpMetaRoot: true })).toBe(true);
+    },
+  );
+
+  it('collapses even a plain identifier under an opaque container', () => {
+    expect(collapsesChildKey('LICENSE', { forceDynamicKey: true })).toBe(true);
+  });
+
+  it('collapses an undocumented child of the top-level mcpMeta', () => {
+    expect(collapsesChildKey(UNDOCUMENTED_CHILD, { isMcpMetaRoot: true })).toBe(true);
+  });
+
+  it.each([...MCP_META_KNOWN_CHILDREN])('keeps the documented mcpMeta child %j', (key) => {
+    expect(collapsesChildKey(key, { isMcpMetaRoot: true })).toBe(false);
+  });
+
+  it('does not apply the mcpMeta rule anywhere else', () => {
+    expect(collapsesChildKey(UNDOCUMENTED_CHILD, { isMcpMetaRoot: false })).toBe(false);
+    expect(collapsesChildKey(UNDOCUMENTED_CHILD, {})).toBe(false);
   });
 });

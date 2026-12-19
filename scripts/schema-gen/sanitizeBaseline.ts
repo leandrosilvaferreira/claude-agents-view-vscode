@@ -1,4 +1,4 @@
-import { ARRAY_PATH_SEGMENT, DYNAMIC_KEY_SEGMENT } from './schemaAggregator';
+import { ARRAY_PATH_SEGMENT, DYNAMIC_KEY_SEGMENT } from './fieldWalker';
 import { isKnownDynamicKeyContainer, isSchemaLikeKey, isUnknownMcpMetaChild, MCP_META_FIELD } from './keySafety';
 import {
   createEmptyModel,
@@ -32,11 +32,15 @@ import {
  * `attachment.tools.[].schema.input_schema.properties.<param>` path collapses the same way a
  * fresh run would), and the top-level `mcpMeta` rule (a child outside keySafety.ts's
  * `MCP_META_KNOWN_CHILDREN` folds onto `mcpMeta.[dynamic-key]` — see `foldUnknownMcpMetaChild`).
- * `isMcpToolUseInputKey` is the one exception: it needs the SIBLING `name` value on the same
- * original object (whatever the `type` of the line carrying it), which a flattened path like
- * `message.content.[].input.<field>` no longer carries, so a legacy path already committed under
- * a built-in tool's `input` and one committed under an MCP tool's `input` are indistinguishable
- * from the path alone.
+ * `isMcpToolUseInputKey` is the exception: it needs the SIBLING `name` value on the same
+ * original object (whatever the `type` of the line carrying it), which a flattened path no
+ * longer carries, so a legacy path already committed under a built-in tool's `input` and one
+ * committed under an MCP tool's `input` are indistinguishable from the path alone. Only ONE such
+ * shape is reconciled below: the assistant's `message.content.[].input.<leaf>`. A leaked
+ * top-level `input.<leaf>` path of another line kind (for example a `call-started` line) in an
+ * old committed baseline is NOT reconciled; the remedy is procedural, not code — revert the
+ * generated files (the observations JSON and the TypeScript reference) before regenerating, since
+ * the merge is additive and would carry the leaked paths forward.
  *
  * Rather than leaving every such path exactly as committed forever, `sanitizeBaseline` also takes
  * the FRESH run's own model (`generate.ts` already has it before this call, from the same
@@ -121,10 +125,12 @@ function sanitizePath(path: string): string {
   return sanitized.join('.');
 }
 
-/** The exact flattened-path shape `isMcpToolUseInputKey` (keySafety.ts) would judge from a
- * `message.content[]` block's sibling `name` field, whatever the block's `type` — the one shape
- * `sanitizePath` above can't re-derive from a bare dotted path alone (see the module doc
- * comment). */
+/** Flattened-path prefix of an assistant `message.content[]` block's `input` — the ONLY `input.*`
+ * shape this module reconciles against the fresh run (`reconcileToolUseInputPath`).
+ * `isMcpToolUseInputKey` (keySafety.ts) judges it from the block's sibling `name`, whatever the
+ * block's `type`, which `sanitizePath` above can't re-derive from a bare dotted path alone. A
+ * top-level `input.<leaf>` path of another line kind is not covered; see the module doc comment
+ * for the remedy. */
 const TOOL_USE_INPUT_PATH_PREFIX = `message.content.${ARRAY_PATH_SEGMENT}.input.`;
 
 /** True when `path` is exactly one segment below a `message.content[].input` field —
@@ -142,8 +148,9 @@ function isLegacyToolUseInputLeaf(path: string): boolean {
 
 /**
  * Re-attributes a `message.content.[].input.<leaf>` path using the FRESH run's own field paths
- * for the same type bucket (`freshPaths`) — see the module doc comment for why this is the one
- * case `sanitizePath` alone can't decide. `freshPaths` re-observing this exact path literally
+ * for the same type bucket (`freshPaths`) — see the module doc comment for why `sanitizePath`
+ * alone can't decide this shape, and for the other `input.*` shapes this does not cover.
+ * `freshPaths` re-observing this exact path literally
  * means a fresh `aggregateSchema` pass judged it a built-in tool's own parameter (off the real
  * sibling `name` field) and it should stay; not finding it means either a legacy MCP leak (now
  * collapsed at observation time going forward) or a built-in tool this run's corpus didn't happen

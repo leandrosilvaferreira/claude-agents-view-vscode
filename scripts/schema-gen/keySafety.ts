@@ -25,9 +25,9 @@
  *  - A key can look like a plain identifier yet still be real, untrusted *content* — e.g. a
  *    tracked filename (`LICENSE`) or a bare-word answer label — when it comes from a field
  *    that's known to be a dynamic-key map rather than a fixed schema. `isSchemaLikeKey` can't
- *    detect this by shape at all; callers must additionally check the key's *container* via
- *    `isKnownDynamicKeyContainer` before trusting any of its children. See
- *    `KNOWN_DYNAMIC_KEY_CONTAINERS` and `OPAQUE_KEY_CONTAINERS`.
+ *    detect this by shape at all; callers must additionally check the key's *container*
+ *    (`isKnownDynamicKeyContainer`, reached through `hasOpaqueChildren`) before trusting any of
+ *    its children. See `KNOWN_DYNAMIC_KEY_CONTAINERS` and `OPAQUE_KEY_CONTAINERS`.
  *  - A key can be a normal, safe, widely-shared field name (`input`) whose value is only
  *    untrusted third-party content *sometimes* — depending on a SIBLING field's value, not on
  *    the key or its container at all. A tool call's `input` holds a built-in tool's own
@@ -46,6 +46,14 @@
  *    server chose, however much it looks like a plain identifier (`resource_list`), so
  *    `isSchemaLikeKey` accepts it and no container name marks it. Callers judge it against an
  *    allowlist instead; see `MCP_META_KNOWN_CHILDREN` and `isUnknownMcpMetaChild`.
+ *
+ * These checks are not meant to be combined by hand: `hasOpaqueChildren` and `collapsesChildKey`
+ * (bottom of this file) are the ONE composition of them, and fieldWalker.ts and redact.ts both
+ * call it. The 2.1.353 `call-started` leak came from two sibling code paths drifting apart
+ * (`walkValue` knew a guard that `collectFields` did not), and a rule that only the redactor owns
+ * would reach the public fixtures while every per-module test stays green — so a new rule is
+ * added here, once, and guardParity.test.ts feeds the same lines through both modules to prove
+ * they still agree.
  */
 
 /**
@@ -98,8 +106,9 @@ export function isSchemaLikeKey(key: string): boolean {
  * `isSchemaLikeKey` above (a short, punctuation-free real value: a tracked filename like
  * `LICENSE`, a bare-word answer label, ...). `isSchemaLikeKey` only judges a key's *shape*; it
  * has no way to know a key came from one of these containers, so the walker/redactor must check
- * this (via `isKnownDynamicKeyContainer`, which also covers `OPAQUE_KEY_CONTAINERS` below)
- * themselves before trusting any child key of one of these fields. Deliberately a small,
+ * this (via `isKnownDynamicKeyContainer`, which also covers `OPAQUE_KEY_CONTAINERS` below, and
+ * which `hasOpaqueChildren` at the bottom of this file starts from) before trusting any child
+ * key of one of these fields. Deliberately a small,
  * explicit, easy-to-extend list, not a claim of completeness — grow it as new dynamic-key-map
  * fields are found in the real corpus.
  */
@@ -177,6 +186,10 @@ const STRUCTURED_OUTPUT_ATTACHMENT_TYPE = 'structured_output';
  * and `data` are ordinary field names elsewhere (Bash's own parameters, other attachments), so
  * this is judgeable only from a SIBLING field (`name` for `input`, `type` for the attachment's
  * `data`), never from `key` alone.
+ *
+ * The `data` branch is the one guard in this file that is still keyed on a `type`: that attachment
+ * has no sibling `name` to key on, so a different attachment type that carried the same payload
+ * would need its own entry here.
  */
 export function isStructuredOutputPayloadKey(container: Record<string, unknown>, key: string): boolean {
   if (key === 'input') {
@@ -210,7 +223,59 @@ export const MCP_META_KNOWN_CHILDREN: ReadonlySet<string> = new Set([
  * caller's own call, since each one tracks its position differently (fieldWalker.ts via a
  * walk flag, redact.ts via key + depth, sanitizeBaseline.ts via the first path segment) — a nested
  * object that merely happens to be called `mcpMeta` is none of this rule's business.
+ * fieldWalker.ts and redact.ts hand that position to `collapsesChildKey` below instead of calling
+ * this directly; sanitizeBaseline.ts, which only has flattened paths, calls it itself.
  */
 export function isUnknownMcpMetaChild(key: string): boolean {
   return !MCP_META_KNOWN_CHILDREN.has(key);
+}
+
+/**
+ * True when the value at `key`, read off `container`, is a map whose OWN child keys are all
+ * untrusted content: a known dynamic-key/opaque container by NAME (`isKnownDynamicKeyContainer`),
+ * or — judged from `container`'s sibling fields, whatever the line's `type` — a tool call's
+ * `input` minted by an MCP server (`isMcpToolUseInputKey`) or a structured-output payload
+ * (`isStructuredOutputPayloadKey`). `container` is the object `key` was read from; with none,
+ * only the name rule can apply. The result becomes the `forceDynamicKey` of the walker's next
+ * `ChildKeyPosition`.
+ */
+export function hasOpaqueChildren(container: Record<string, unknown> | undefined, key: string): boolean {
+  return (
+    isKnownDynamicKeyContainer(key) ||
+    (container !== undefined && (isMcpToolUseInputKey(container, key) || isStructuredOutputPayloadKey(container, key)))
+  );
+}
+
+/**
+ * Where a walker stands when it judges the child keys of ONE plain object: the two facts, besides
+ * the child key itself, that decide whether a key may stay literal. fieldWalker.ts (a walk
+ * context) and redact.ts (key + depth + parent) each track them their own way and hand them to
+ * `collapsesChildKey`, so neither can grow its own variant of the rule.
+ */
+export interface ChildKeyPosition {
+  /** The object being iterated is an opaque container (`hasOpaqueChildren` says so about its own
+   * key): ALL of its keys collapse however plain-identifier-shaped they look — a tracked filename
+   * (`LICENSE`), a bare-word answer or a third-party parameter name would otherwise pass
+   * `isSchemaLikeKey`. */
+  forceDynamicKey?: boolean;
+  /** The object being iterated is the line's own top-level `mcpMeta` (not a deeper object that
+   * merely shares the name): only its documented children (`MCP_META_KNOWN_CHILDREN`) may stay
+   * literal. */
+  isMcpMetaRoot?: boolean;
+}
+
+/**
+ * The one per-child verdict: true when `childKey`, read off the plain object described by
+ * `position`, must be treated as untrusted content — recorded as `[dynamic-key]` (fieldWalker.ts)
+ * or replaced by a `Sample key N` placeholder (redact.ts) — instead of kept literally. That is the
+ * case when the object is an opaque container, when the key fails the identifier-shape check
+ * outright (`isSchemaLikeKey`: free text, opaque ids, Object.prototype names), or when it is an
+ * undocumented child of the top-level `mcpMeta`.
+ */
+export function collapsesChildKey(childKey: string, position: ChildKeyPosition): boolean {
+  return (
+    position.forceDynamicKey === true ||
+    !isSchemaLikeKey(childKey) ||
+    (position.isMcpMetaRoot === true && isUnknownMcpMetaChild(childKey))
+  );
 }

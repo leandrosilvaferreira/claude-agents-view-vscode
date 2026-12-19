@@ -9,9 +9,6 @@ import {
   TypeObservation,
 } from './schemaModel';
 
-// Re-exported so the path placeholders keep the import site sanitizeBaseline.ts has always used.
-export { ARRAY_PATH_SEGMENT, DYNAMIC_KEY_SEGMENT } from './fieldWalker';
-
 /**
  * Consumes the corpus walker's per-line stream (see corpusWalker.ts, T6) and groups it into
  * a `SchemaObservationModel` (see schemaModel.ts, T5) for a single run (see

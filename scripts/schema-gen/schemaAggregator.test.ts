@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { ParseError, ParsedLine, WalkResult } from './corpusWalker';
-import { aggregateSchema, ARRAY_PATH_SEGMENT, DYNAMIC_KEY_SEGMENT } from './schemaAggregator';
+import { ARRAY_PATH_SEGMENT, DYNAMIC_KEY_SEGMENT } from './fieldWalker';
+import { aggregateSchema } from './schemaAggregator';
 
 function parsedLine(
   value: Record<string, unknown>,

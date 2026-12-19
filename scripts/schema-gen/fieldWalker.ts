@@ -1,11 +1,4 @@
-import {
-  isKnownDynamicKeyContainer,
-  isMcpToolUseInputKey,
-  isSchemaLikeKey,
-  isStructuredOutputPayloadKey,
-  isUnknownMcpMetaChild,
-  MCP_META_FIELD,
-} from './keySafety';
+import { ChildKeyPosition, collapsesChildKey, hasOpaqueChildren, MCP_META_FIELD } from './keySafety';
 import { FieldObservation } from './schemaModel';
 
 /**
@@ -39,13 +32,19 @@ import { FieldObservation } from './schemaModel';
  * `StructuredOutput`). `input` is an ordinary field name every tool call has — a built-in tool's
  * `input` must keep recording its own parameter names normally — so it can't be judged from the
  * key alone, only from the sibling `name` on the same object, whatever the line's `type`: a
- * `message.content[]` tool_use block, a standalone `call-started` line and a line kind Claude
- * Code has not written yet are all covered, and nothing here needs updating for the next one.
- * Nested keys (`walkValue`) and a line's own top-level keys (`collectFields`) both apply it,
- * through `forcesDynamicChildKeys`. A sixth safeguard covers the top-level `mcpMeta`, a
- * documented field whose children are third-party: only its documented children (keySafety.ts's
+ * `message.content[]` tool_use block, a standalone `call-started` line and any future line kind
+ * that carries the same `name` + `input` pair are all covered without a code change. The one
+ * guard still keyed on a `type` is a `structured_output` attachment's `data`, which has no
+ * sibling `name`. A sixth safeguard covers the top-level `mcpMeta`, a documented field whose
+ * children are third-party: only its documented children (keySafety.ts's
  * `MCP_META_KNOWN_CHILDREN`) keep their names; every other child collapses onto `[dynamic-key]`
  * even when it looks like a safe identifier, and its subtree is not walked.
+ *
+ * Which keys collapse is NOT decided in this file: nested keys (`walkValue`) and a line's own
+ * top-level keys (`collectFields`) both ask keySafety.ts's `hasOpaqueChildren` (do this value's
+ * own children collapse?) and `collapsesChildKey` (does this child key collapse?) — the same two
+ * functions redact.ts calls, so the schema and the public fixtures can't disagree about a key
+ * (guardParity.test.ts pins that). This file only tracks where the walk is (`WalkContext`).
  */
 
 /** Top-level fields are depth 1; nesting stops recording once a path reaches this depth. */
@@ -83,14 +82,13 @@ function combineSameLineFieldObservations(a: FieldObservation, b: FieldObservati
 // schemaAggregator.ts): a field path or type-bucket key is built from a transcript's own
 // key/type text (see walkValue/collectFields below and foldBucket in schemaAggregator.ts), so it
 // must never be trusted to avoid colliding with an inherited Object.prototype member name
-// (`toString`, `constructor`, ...) — a plain `{}` accumulator would misread
-// `path in base` as true via the prototype chain even when `path` was never actually
-// recorded, and merge the *inherited built-in* as if it were a real FieldObservation. A `Map`
-// has no prototype chain, so this class of bug can't happen here regardless of whether
-// keySafety.ts's own guard is correct (defense in depth — two independent reviewers flagged
-// this exact accumulator and asked that it not rely on the upstream regex gate alone). Mirrors
-// diffLogEntry.ts's sumPresentCountsByTopLevelField / generateFixtures.ts's samplesByBucket,
-// the same pattern already used elsewhere in this tree. Object.fromEntries (wherever a Map is
+// (`toString`, `constructor`, ...) — a plain `{}` accumulator would misread `path in base` as
+// true via the prototype chain even when `path` was never actually recorded, and merge the
+// *inherited built-in* as if it were a real FieldObservation. A `Map` has no prototype chain, so
+// this class of bug can't happen here regardless of whether keySafety.ts's own guard is correct
+// (defense in depth: this accumulator must not rely on the upstream regex gate alone). Mirrors
+// diffLogEntry.ts's sumPresentCountsByTopLevelField / generateFixtures.ts's samplesByBucket, the
+// same pattern already used elsewhere in this tree. Object.fromEntries (wherever a Map is
 // materialized back to a plain object below) uses CreateDataPropertyOrThrow, not `[[Set]]` — a
 // `__proto__` entry always lands as a genuine own property instead of repointing the result's
 // prototype (verified), so that materialization step is itself safe regardless of the key.
@@ -107,60 +105,28 @@ function addField(fields: Map<string, FieldObservation>, path: string, observati
   fields.set(path, existing === undefined ? observation : combineSameLineFieldObservations(existing, observation));
 }
 
-interface WalkContext {
+/**
+ * Where `walkValue` stands: the value at `path`, `depth` levels down, plus the two
+ * `ChildKeyPosition` flags (keySafety.ts) that tell `collapsesChildKey` which of this value's own
+ * keys may stay literal. A plain object's keys are judged by those flags alone — never by a rule
+ * of this file's own.
+ *
+ * Both flags are forwarded unchanged onto every element of an array found directly inside the
+ * value: a container's value can itself be an array of maps (`answers: [{ LICENSE: 'x' }]`, or an
+ * `mcpMeta` that is an array), and resetting the flags at the array boundary would let the map's
+ * own keys leak. They never travel INTO a child's own nested value: a key that collapses is never
+ * recursed into, and a documented `mcpMeta` child gets a fresh position — which is also what
+ * keeps a deeper object that merely happens to be called `mcpMeta` out of the rule.
+ */
+interface WalkContext extends ChildKeyPosition {
   path: string;
   depth: number;
   version: string;
-  /** Set when this value is itself the value of a known dynamic-key-map container field
-   * (KNOWN_DYNAMIC_KEY_CONTAINERS, keySafety.ts) — or an array found anywhere inside one: the
-   * array branch below forwards its own ctx.forceDynamicKey unchanged onto every element's ctx,
-   * so a container's value being an array of maps (`answers: [{ LICENSE: 'x' }]`) doesn't reset
-   * this back to unset at the array boundary. When true and the value being walked is a plain
-   * object, every one of that object's own keys collapses onto DYNAMIC_KEY_SEGMENT
-   * unconditionally, without ever consulting isSchemaLikeKey — a short, punctuation-free real
-   * value (a tracked filename, a bare-word answer) would otherwise pass the identifier-shape
-   * regex and leak through even though the field itself is known to be keyed by arbitrary
-   * content, not a fixed schema (Finding B). Never needs to propagate INTO a collapsed key's own
-   * nested value, though: a key that collapses is never recursed into in the first place, exactly
-   * like the ordinary `!isSchemaLikeKey(key)` case below already doesn't recurse. */
-  forceDynamicKey?: boolean;
-  /** Set on the line's top-level `mcpMeta` value (keySafety.ts's MCP_META_FIELD) — and, like
-   * forceDynamicKey, on every array found directly inside it, so an array-valued `mcpMeta` doesn't
-   * reset it at the array boundary. When true and the value being walked is a plain object, each
-   * of its children outside keySafety.ts's MCP_META_KNOWN_CHILDREN collapses onto
-   * DYNAMIC_KEY_SEGMENT however plain-identifier-shaped its name looks: whatever sits beside the
-   * documented children is the MCP server's own vocabulary. A documented child gets a fresh ctx
-   * without it, which is also what keeps a deeper object that merely happens to be called
-   * `mcpMeta` out of the rule. */
-  isMcpMetaRoot?: boolean;
 }
 
-/** True when the value at `key`, read off `container`, is a map whose own keys must all collapse
- * onto DYNAMIC_KEY_SEGMENT: a known dynamic-key/opaque container by name, or — judged from
- * `container`'s sibling `name` alone (keySafety.ts), whatever the line's `type` — a tool call's
- * `input` when the call was minted by an MCP server, or a structured-output payload. One shared
- * check for `walkValue`'s nested keys AND `collectFields`' top-level ones, so the two can't drift
- * apart: a standalone `call-started` line carries its tool call's `input` at the top level of the
- * line, where only `collectFields` sees it. */
-function forcesDynamicChildKeys(container: Record<string, unknown>, key: string): boolean {
-  return (
-    isKnownDynamicKeyContainer(key) ||
-    isMcpToolUseInputKey(container, key) ||
-    isStructuredOutputPayloadKey(container, key)
-  );
-}
-
-/** True when `key`, read off the plain object being walked at `ctx`, must collapse onto
- * DYNAMIC_KEY_SEGMENT instead of recording its own name: the object is a known dynamic-key
- * container (`forceDynamicKey`) whose keys are never trustworthy no matter their shape
- * (Finding B), the key fails the identifier-shape check outright (e.g. AskUserQuestion's
- * `answers`, keyed by the literal question text), or the object is the top-level `mcpMeta` and the
- * key is not one of its documented children (`isMcpMetaRoot`). */
-function collapsesChildKey(ctx: WalkContext, key: string): boolean {
-  return (
-    ctx.forceDynamicKey === true || !isSchemaLikeKey(key) || (ctx.isMcpMetaRoot === true && isUnknownMcpMetaChild(key))
-  );
-}
+/** The line's own root object: not an opaque container and not `mcpMeta`, so only the
+ * identifier-shape rule applies to its keys. */
+const LINE_ROOT: ChildKeyPosition = {};
 
 /** One value at `ctx.path`, plus (below MAX_FIELD_DEPTH) everything nested inside it — adds
  * directly into `fields` (mutated in place) instead of returning a fresh Record merged by the
@@ -177,34 +143,16 @@ function walkValue(value: unknown, ctx: WalkContext, fields: Map<string, FieldOb
   if (Array.isArray(value)) {
     const childPath = `${ctx.path}.${ARRAY_PATH_SEGMENT}`;
     for (const element of value) {
-      // Forward forceDynamicKey and isMcpMetaRoot unchanged — a known dynamic-key container's
-      // value can itself be an array of maps (`answers: [{ LICENSE: 'x' }]`); without this, the
-      // array boundary reset them to unset and the map's own keys leaked through this branch (see
-      // WalkContext's own doc comment above).
-      walkValue(
-        element,
-        {
-          path: childPath,
-          depth: ctx.depth + 1,
-          version: ctx.version,
-          forceDynamicKey: ctx.forceDynamicKey,
-          isMcpMetaRoot: ctx.isMcpMetaRoot,
-        },
-        fields,
-      );
+      // `...ctx` forwards both ChildKeyPosition flags onto the element (see WalkContext).
+      walkValue(element, { ...ctx, path: childPath, depth: ctx.depth + 1 }, fields);
     }
     return;
   }
   if (isPlainObject(value)) {
     for (const [key, nested] of Object.entries(value)) {
-      if (collapsesChildKey(ctx, key)) {
-        // Key is content-derived — it fails the identifier-shape check outright (e.g.
-        // AskUserQuestion's `answers`, keyed by the literal question text), or this whole
-        // object is a known dynamic-key container (ctx.forceDynamicKey) whose keys are never
-        // trustworthy no matter their shape (Finding B), or it is a child of the top-level
-        // `mcpMeta` outside its documented set. Either way: collapse it onto a fixed
-        // placeholder and record only that a field was present, without recursing into
-        // whatever's underneath it.
+      if (collapsesChildKey(key, ctx)) {
+        // Content-derived key (see collapsesChildKey): collapse it onto a fixed placeholder and
+        // record only that a field was present, without recursing into whatever's underneath it.
         addField(fields, `${ctx.path}.${DYNAMIC_KEY_SEGMENT}`, newFieldObservation(nested, ctx.version));
         continue;
       }
@@ -215,9 +163,9 @@ function walkValue(value: unknown, ctx: WalkContext, fields: Map<string, FieldOb
           depth: ctx.depth + 1,
           version: ctx.version,
           // `value` here is the CURRENT object being iterated — the container itself for the
-          // static name check, and the tool call record for the MCP sibling-context check (see
-          // isMcpToolUseInputKey's own doc comment for why that one needs the container).
-          forceDynamicKey: forcesDynamicChildKeys(value, key),
+          // static name check, and the tool call record for the sibling-`name` check (see
+          // hasOpaqueChildren / isMcpToolUseInputKey in keySafety.ts for why that one needs it).
+          forceDynamicKey: hasOpaqueChildren(value, key),
         },
         fields,
       );
@@ -230,7 +178,7 @@ function walkValue(value: unknown, ctx: WalkContext, fields: Map<string, FieldOb
 export function collectFields(value: Record<string, unknown>, version: string): Record<string, FieldObservation> {
   const fields = new Map<string, FieldObservation>();
   for (const [key, fieldValue] of Object.entries(value)) {
-    if (!isSchemaLikeKey(key)) {
+    if (collapsesChildKey(key, LINE_ROOT)) {
       addField(fields, DYNAMIC_KEY_SEGMENT, newFieldObservation(fieldValue, version));
       continue;
     }
@@ -243,7 +191,7 @@ export function collectFields(value: Record<string, unknown>, version: string): 
         path: key,
         depth: 1,
         version,
-        forceDynamicKey: forcesDynamicChildKeys(value, key),
+        forceDynamicKey: hasOpaqueChildren(value, key),
         isMcpMetaRoot: key === MCP_META_FIELD,
       },
       fields,
