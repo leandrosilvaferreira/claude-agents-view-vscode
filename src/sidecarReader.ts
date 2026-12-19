@@ -29,8 +29,8 @@ export interface SidecarMetadata {
   // such block, so this sidecar field is its ONLY source of task text.
   sidecarPath: string; // Absolute path to this agent-<id>.meta.json itself. Kept (not just the
   // parsed content) so nestedSubagents.ts's computeChildStatus can derive a grandchild's status
-  // FRESH at build time via a live stat() on every call — status must never be baked into the
-  // cached parse result below, or it would go stale between cache refreshes.
+  // FRESH at build time via a live stat() and a fresh end-flag read on every call — status must
+  // never be baked into the cached parse result below, or it would go stale between cache refreshes.
 }
 
 /**
