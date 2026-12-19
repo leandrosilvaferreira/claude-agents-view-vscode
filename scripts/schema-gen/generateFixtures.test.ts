@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { capArrayLengths, generateFixtures } from './generateFixtures';
+import { capArrayLengths, fixtureFilePath, generateFixtures, typeBucketKey } from './generateFixtures';
 import { WalkProgress } from './corpusWalker';
 
 const CORPUS_FILE = 'session.jsonl';
@@ -121,6 +121,20 @@ describe('generateFixtures', () => {
     expect(results).toEqual([]);
   });
 
+  it('skips a line whose type or subtype would name a fixture file outside the output directory', async () => {
+    writeLines(path.join(corpusRoot, CORPUS_FILE), [
+      '{"type":"../escape"}',
+      '{"type":"ok","subtype":"../../x"}',
+      '{"type":"user"}',
+    ]);
+
+    const results = await generateFixtures(corpusRoot, outputDir);
+
+    expect(results.map((entry) => entry.bucketKey)).toEqual(['user']);
+    expect(fs.readdirSync(outputDir)).toEqual(['user.jsonl']);
+    expect(fs.readdirSync(scratchRoot).sort()).toEqual(['corpus', 'out']);
+  });
+
   it('forwards progress events to an onProgress callback, reaching the file total', async () => {
     writeLines(path.join(corpusRoot, CORPUS_FILE), ['{"type":"user"}', '{"type":"assistant"}']);
 
@@ -193,5 +207,58 @@ describe('capArrayLengths', () => {
     const value: unknown = JSON.parse('{"__proto__":[1,2,3]}');
 
     expect(JSON.stringify(capArrayLengths(value, 2))).toBe('{"__proto__":[1,2]}');
+  });
+});
+
+// A bucket key becomes a file name in a committed directory: only a short token that starts with a
+// letter and holds letters, digits, `_`, `-` and the `:` joining type and subtype is a safe one.
+describe('typeBucketKey', () => {
+  it.each([
+    [{ type: 'user' }, 'user'],
+    [{ type: 'file-history-snapshot' }, 'file-history-snapshot'],
+    [{ type: 'system', subtype: 'api_error' }, 'system:api_error'],
+    [{ type: 'a'.repeat(64) }, 'a'.repeat(64)],
+  ])('keeps %j as a bucket key', (line, expected) => {
+    expect(typeBucketKey(line)).toBe(expected);
+  });
+
+  it.each([
+    { type: '../escape' },
+    { type: 'ok', subtype: '../../x' },
+    { type: 'ok', subtype: 'a/b' },
+    { type: 'a\\b' },
+    { type: '1st' },
+    { type: '.hidden' },
+    { type: 'dot.ed' },
+    { type: 'with space' },
+    { type: 'user\n' },
+    { type: 'a\u0000b' },
+    { type: 'a'.repeat(65) },
+    // Each half is short; it is the joined `type:subtype` key that is 81 characters long.
+    { type: 'a'.repeat(40), subtype: 'b'.repeat(40) },
+  ])('rejects %j as a bucket key', (line) => {
+    expect(typeBucketKey(line)).toBeUndefined();
+  });
+});
+
+// Second barrier behind typeBucketKey: even a key that slipped through must not name a file outside.
+describe('fixtureFilePath', () => {
+  const outputDir = path.resolve('fixtures-out');
+
+  it.each([
+    ['user', path.join(outputDir, 'user.jsonl')],
+    ['system:api_error', path.join(outputDir, 'system-api_error.jsonl')],
+  ])('maps bucket key %s to a file inside the output directory', (bucketKey, expected) => {
+    expect(fixtureFilePath(outputDir, bucketKey)).toBe(expected);
+  });
+
+  it.each([
+    '../escape',
+    'sub/../../escape',
+    // Resolves to `<outputDir>-evil/x.jsonl`: shares the directory's name as a prefix, so only the
+    // trailing separator in the comparison tells it apart from a file inside.
+    '../fixtures-out-evil/x',
+  ])('refuses bucket key %s, whose file would land outside the output directory', (bucketKey) => {
+    expect(fixtureFilePath(outputDir, bucketKey)).toBeUndefined();
   });
 });
