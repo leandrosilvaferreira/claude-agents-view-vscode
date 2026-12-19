@@ -387,3 +387,93 @@ describe('redact — call-started tool input at the top level of the line', () =
     expect(result.input.command).toMatch(PLACEHOLDER);
   });
 });
+
+const MCP_TOOL_NAME = 'mcp__acme__create_thing';
+const UNSEEN_LINE_KIND = 'future-call-kind';
+
+// Sibling top-level describe (not nested above): a tool call is recognised by its own `name`, never
+// by the `type` of the line that carries it. Claude Code keeps adding line kinds that mirror a call
+// (`tool_use` block, `call-started`, ...) and a `type` allowlist fails open on the first kind it has
+// not heard of — so none of these cases may depend on `type`.
+describe('redact — tool-call guards are judged from `name`, whatever the line type', () => {
+  /** A standalone line carrying a tool call's `name` + `input` at the top level; no `type` key at all when undefined. */
+  function standaloneCall(type: string | undefined, name: string, input: Record<string, unknown>) {
+    return { ...(type === undefined ? {} : { type }), name, input };
+  }
+
+  it.each(['text', UNSEEN_LINE_KIND, undefined])(
+    'redacts the input parameter names of an MCP-named line of type %j',
+    (type) => {
+      const line = standaloneCall(type, MCP_TOOL_NAME, { repo_owner: 'x', issue_body: [{ id: 'y' }] });
+
+      const serialized = JSON.stringify(redact(line));
+
+      expect(serialized).not.toContain('repo_owner');
+      expect(serialized).not.toContain('issue_body');
+      expect(serialized).toMatch(/"Sample key \d+":"Sample text \d+"/);
+    },
+  );
+
+  it('redacts the input parameter names of an MCP-named block nested in message.content[] whatever its type', () => {
+    const block = { type: 'text', name: MCP_TOOL_NAME, input: { repo_owner: 'x' } };
+
+    const serialized = JSON.stringify(redact({ type: 'assistant', message: { content: [block] } }));
+
+    expect(serialized).not.toContain('repo_owner');
+  });
+
+  it('redacts the input field names of a StructuredOutput line of a type nobody has seen yet', () => {
+    const line = standaloneCall(UNSEEN_LINE_KIND, 'StructuredOutput', { someProjectField: 'x' });
+
+    expect(JSON.stringify(redact(line))).not.toContain('someProjectField');
+  });
+
+  it("keeps a built-in tool's input parameter names literal whatever the line type", () => {
+    const result = redact(standaloneCall(UNSEEN_LINE_KIND, 'Bash', { command: 'ls' }));
+
+    expect(Object.keys(result.input)).toEqual(['command']);
+    expect(result.input.command).toMatch(PLACEHOLDER);
+  });
+
+  it.each(['mcp_server', 'MCP__acme__tool'])(
+    'keeps the input names of a record whose name %j lacks the exact mcp__ prefix',
+    (name) => {
+      const result = redact(standaloneCall(UNSEEN_LINE_KIND, name, { command: 'ls' }));
+
+      expect(Object.keys(result.input)).toEqual(['command']);
+    },
+  );
+});
+
+// Sibling top-level describe (not nested above): `mcpMeta` is a top-level field of a `user` line
+// carrying an MCP tool result. Three children are documented (`_meta`, `structuredContent`,
+// `structuredContentOmitted`); any other child is whatever the MCP server returned, so its name
+// becomes a `Sample key N` and its value is replaced wholesale — never walked.
+describe('redact — the top-level mcpMeta only keeps its documented children', () => {
+  it('replaces a child that looks like a safe identifier with a Sample key and drops its whole subtree', () => {
+    const line = { type: 'user', mcpMeta: { resource_list: { items: [{ repo_owner: 'acme' }] } } };
+
+    expect(redact(line).mcpMeta).toEqual({ 'Sample key 1': 'Sample text 1' });
+  });
+
+  it('keeps all three documented children under their own names', () => {
+    const mcpMeta = { _meta: { traceId: 'x' }, structuredContent: { field: 1 }, structuredContentOmitted: true };
+
+    const result = redact({ type: 'user', mcpMeta });
+
+    expect(Object.keys(result.mcpMeta).sort()).toEqual(['_meta', 'structuredContent', 'structuredContentOmitted']);
+    expect(result.mcpMeta.structuredContentOmitted).toBe(true);
+  });
+
+  it('does not touch a nested object that merely happens to be called mcpMeta', () => {
+    const line = { type: 'user', message: { mcpMeta: { resource_list: 'x' } } };
+
+    expect(redact(line).message.mcpMeta.resource_list).toMatch(PLACEHOLDER);
+  });
+
+  it('applies the same rule to the elements of an array-valued mcpMeta', () => {
+    const line = { type: 'user', mcpMeta: [{ resource_list: 1, structuredContentOmitted: false }] };
+
+    expect(redact(line).mcpMeta).toEqual([{ 'Sample key 1': 'Sample text 1', structuredContentOmitted: false }]);
+  });
+});

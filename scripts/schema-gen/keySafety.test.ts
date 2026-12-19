@@ -4,6 +4,8 @@ import {
   isMcpToolUseInputKey,
   isSchemaLikeKey,
   isStructuredOutputPayloadKey,
+  isUnknownMcpMetaChild,
+  MCP_META_KNOWN_CHILDREN,
 } from './keySafety';
 
 describe('isSchemaLikeKey', () => {
@@ -120,90 +122,122 @@ describe('isKnownDynamicKeyContainer', () => {
   );
 });
 
+// A tool call is recognised by its own `name` (+ `input`), never by the `type` of the line that
+// carries it: Claude Code keeps adding line kinds that mirror a call (a `tool_use` block, a
+// standalone `call-started` line, ...) and a `type` allowlist fails open on the first kind it has
+// not heard of. So every case below is judged from `name` alone, whatever `type` says.
+const MCP_NAME = 'mcp__acme__create_thing';
+const STRUCTURED_OUTPUT_NAME = 'StructuredOutput';
+const UNSEEN_LINE_KIND = 'future-call-kind';
+
 // Sibling top-level describe (not nested above) so its line count doesn't push that describe
 // past this repo's max-lines-per-function limit — same reasoning as the Finding A/B/C blocks.
 describe('isMcpToolUseInputKey', () => {
-  const mcpToolUse = { type: 'tool_use', name: 'mcp__github__create_issue' };
-  const builtinToolUse = { type: 'tool_use', name: 'Bash' };
-
-  it('flags `input` under an MCP-minted tool_use block', () => {
-    expect(isMcpToolUseInputKey(mcpToolUse, 'input')).toBe(true);
+  it.each([
+    ['a tool_use block', { type: 'tool_use', name: MCP_NAME }],
+    ['a call-started line', { type: 'call-started', name: MCP_NAME }],
+    ['a record of a non-tool type', { type: 'text', name: MCP_NAME }],
+    ['a record of a line kind nobody has seen yet', { type: UNSEEN_LINE_KIND, name: MCP_NAME }],
+    ['a record with no type at all', { name: MCP_NAME }],
+  ])('flags `input` under %s whose name was minted by an MCP server', (_label, container) => {
+    expect(isMcpToolUseInputKey(container, 'input')).toBe(true);
   });
 
-  it('does not flag `input` under a built-in tool_use block', () => {
-    expect(isMcpToolUseInputKey(builtinToolUse, 'input')).toBe(false);
+  it.each(['Bash', 'Read', 'Edit'])('does not flag `input` under the built-in tool %s, whatever the type', (name) => {
+    expect(isMcpToolUseInputKey({ type: 'tool_use', name }, 'input')).toBe(false);
+    expect(isMcpToolUseInputKey({ type: UNSEEN_LINE_KIND, name }, 'input')).toBe(false);
   });
 
-  it('does not flag a sibling key other than `input`, even under an MCP tool_use block', () => {
-    expect(isMcpToolUseInputKey(mcpToolUse, 'name')).toBe(false);
-    expect(isMcpToolUseInputKey(mcpToolUse, 'id')).toBe(false);
-  });
+  it.each(['mcp_server', 'mcp_', 'MCP__acme__tool', 'xmcp__acme__tool', ' mcp__acme__tool', ''])(
+    'does not flag `input` when the name %j lacks the exact mcp__ prefix',
+    (name) => {
+      expect(isMcpToolUseInputKey({ type: 'tool_use', name }, 'input')).toBe(false);
+    },
+  );
 
-  it('does not flag `input` when the container is not a tool_use block at all', () => {
-    expect(isMcpToolUseInputKey({ type: 'text', name: 'mcp__github__create_issue' }, 'input')).toBe(false);
-    expect(isMcpToolUseInputKey({ name: 'mcp__github__create_issue' }, 'input')).toBe(false);
-  });
+  it.each([[42], [undefined], [null], [['mcp__acme__tool']], [{ startsWith: 'mcp__' }]])(
+    'does not flag `input` when the name is not a string (%j)',
+    (name) => {
+      expect(isMcpToolUseInputKey({ type: 'tool_use', name }, 'input')).toBe(false);
+    },
+  );
 
-  // Claude Code also writes a standalone `call-started` line when a tool call begins: the same
-  // `name` + `input` pair sits at the TOP LEVEL of the line instead of inside a
-  // `message.content[]` block, and `input` holds the same untrusted parameter names.
-  const mcpCallStarted = { ...mcpToolUse, type: 'call-started' };
-
-  it('flags `input` under an MCP-minted call-started line', () => {
-    expect(isMcpToolUseInputKey(mcpCallStarted, 'input')).toBe(true);
-  });
-
-  it('does not flag `input` under a built-in call-started line', () => {
-    expect(isMcpToolUseInputKey({ ...builtinToolUse, type: 'call-started' }, 'input')).toBe(false);
-  });
-
-  it('does not flag a sibling key other than `input`, even under an MCP call-started line', () => {
-    expect(isMcpToolUseInputKey(mcpCallStarted, 'name')).toBe(false);
-    expect(isMcpToolUseInputKey(mcpCallStarted, 'toolUseId')).toBe(false);
-  });
+  it.each(['name', 'id', 'toolUseId', 'data'])(
+    'does not flag the sibling key %j, even under an MCP-named record',
+    (key) => {
+      expect(isMcpToolUseInputKey({ type: 'call-started', name: MCP_NAME }, key)).toBe(false);
+    },
+  );
 });
 
 // The result of a structured-output request is a JSON schema someone else wrote, so its field
 // names are project vocabulary — judgeable only from a SIBLING field (`name` / `type`), like the
 // MCP case above.
 describe('isStructuredOutputPayloadKey', () => {
-  const structuredOutputToolUse = { type: 'tool_use', name: 'StructuredOutput' };
   const structuredOutputAttachment = { type: 'structured_output', toolUseID: 'toolu_1' };
 
-  it('flags `input` under a StructuredOutput tool_use block', () => {
-    expect(isStructuredOutputPayloadKey(structuredOutputToolUse, 'input')).toBe(true);
+  it.each([
+    ['a tool_use block', { type: 'tool_use', name: STRUCTURED_OUTPUT_NAME }],
+    ['a call-started line', { type: 'call-started', name: STRUCTURED_OUTPUT_NAME }],
+    ['a record of a non-tool type', { type: 'text', name: STRUCTURED_OUTPUT_NAME }],
+    ['a record of a line kind nobody has seen yet', { type: UNSEEN_LINE_KIND, name: STRUCTURED_OUTPUT_NAME }],
+    ['a record with no type at all', { name: STRUCTURED_OUTPUT_NAME }],
+  ])('flags `input` under %s named StructuredOutput', (_label, container) => {
+    expect(isStructuredOutputPayloadKey(container, 'input')).toBe(true);
   });
 
   it('flags `data` under a structured_output attachment', () => {
     expect(isStructuredOutputPayloadKey(structuredOutputAttachment, 'data')).toBe(true);
   });
 
-  it('does not flag `input` under another built-in tool_use, nor `data` under another attachment type', () => {
+  it('does not flag `input` under another built-in tool, nor `data` under another attachment type', () => {
     expect(isStructuredOutputPayloadKey({ type: 'tool_use', name: 'Bash' }, 'input')).toBe(false);
     expect(isStructuredOutputPayloadKey({ type: 'hook_success', toolUseID: 'toolu_1' }, 'data')).toBe(false);
   });
 
-  it('does not flag `input` unless the container really is a tool_use block named StructuredOutput', () => {
-    expect(isStructuredOutputPayloadKey({ name: 'StructuredOutput' }, 'input')).toBe(false);
-    expect(isStructuredOutputPayloadKey({ type: 'text', name: 'StructuredOutput' }, 'input')).toBe(false);
-  });
+  it.each(['structuredoutput', 'StructuredOutputs', MCP_NAME, ''])(
+    'does not flag `input` when the name is %j rather than exactly StructuredOutput',
+    (name) => {
+      expect(isStructuredOutputPayloadKey({ type: 'tool_use', name }, 'input')).toBe(false);
+    },
+  );
+
+  it.each([[42], [undefined], [null], [[STRUCTURED_OUTPUT_NAME]]])(
+    'does not flag `input` when the name is not a string (%j)',
+    (name) => {
+      expect(isStructuredOutputPayloadKey({ type: 'tool_use', name }, 'input')).toBe(false);
+    },
+  );
 
   it('does not flag a sibling key, nor the wrong key for the container', () => {
+    const structuredOutputToolUse = { type: 'tool_use', name: STRUCTURED_OUTPUT_NAME };
+
     expect(isStructuredOutputPayloadKey(structuredOutputToolUse, 'name')).toBe(false);
     expect(isStructuredOutputPayloadKey(structuredOutputToolUse, 'data')).toBe(false);
     expect(isStructuredOutputPayloadKey(structuredOutputAttachment, 'input')).toBe(false);
     expect(isStructuredOutputPayloadKey(structuredOutputAttachment, 'toolUseID')).toBe(false);
   });
+});
 
-  // A standalone `call-started` line (see isMcpToolUseInputKey's tests above) carries the same
-  // StructuredOutput payload at the top level of the line.
-  const structuredOutputCallStarted = { ...structuredOutputToolUse, type: 'call-started' };
-
-  it('flags `input` under a StructuredOutput call-started line', () => {
-    expect(isStructuredOutputPayloadKey(structuredOutputCallStarted, 'input')).toBe(true);
+// The top-level `mcpMeta` of a `user` line documents three children; any other child is
+// whatever the MCP server returned, however plain-identifier-shaped its name looks.
+describe('mcpMeta children allowlist', () => {
+  it('lists exactly the three documented children — widening it would un-collapse a third-party name', () => {
+    expect([...MCP_META_KNOWN_CHILDREN].sort()).toEqual(['_meta', 'structuredContent', 'structuredContentOmitted']);
   });
 
-  it('does not flag `input` under another built-in tool on a call-started line', () => {
-    expect(isStructuredOutputPayloadKey({ ...structuredOutputCallStarted, name: 'Bash' }, 'input')).toBe(false);
+  it.each(['_meta', 'structuredContent', 'structuredContentOmitted'])('keeps the documented child %j', (key) => {
+    expect(isUnknownMcpMetaChild(key)).toBe(false);
+  });
+
+  it.each([
+    'resource_list', // a plain identifier: only the allowlist, not the shape check, can reject it
+    'structuredcontent', // the allowlist is case-sensitive
+    'constructor', // an inherited Object.prototype name is no documented child either
+    '__proto__',
+    'not an identifier?',
+    '',
+  ])('treats %j as a third-party child', (key) => {
+    expect(isUnknownMcpMetaChild(key)).toBe(true);
   });
 });

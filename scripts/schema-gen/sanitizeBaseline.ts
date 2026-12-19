@@ -1,5 +1,5 @@
 import { ARRAY_PATH_SEGMENT, DYNAMIC_KEY_SEGMENT } from './schemaAggregator';
-import { isKnownDynamicKeyContainer, isSchemaLikeKey } from './keySafety';
+import { isKnownDynamicKeyContainer, isSchemaLikeKey, isUnknownMcpMetaChild, MCP_META_FIELD } from './keySafety';
 import {
   createEmptyModel,
   FieldObservation,
@@ -30,10 +30,13 @@ import {
  * segment, and `isKnownDynamicKeyContainer` (keySafety.ts — covers both
  * KNOWN_DYNAMIC_KEY_CONTAINERS and the newer OPAQUE_KEY_CONTAINERS, e.g. a legacy
  * `attachment.tools.[].schema.input_schema.properties.<param>` path collapses the same way a
- * fresh run would). `isMcpToolUseInputKey` is the one exception: it needs the SIBLING `name`
- * value on the same original object, which a flattened path like `message.content.[].input.
- * <field>` no longer carries, so a legacy path already committed under a built-in tool's `input`
- * and one committed under an MCP tool's `input` are indistinguishable from the path alone.
+ * fresh run would), and the top-level `mcpMeta` rule (a child outside keySafety.ts's
+ * `MCP_META_KNOWN_CHILDREN` folds onto `mcpMeta.[dynamic-key]` — see `foldUnknownMcpMetaChild`).
+ * `isMcpToolUseInputKey` is the one exception: it needs the SIBLING `name` value on the same
+ * original object (whatever the `type` of the line carrying it), which a flattened path like
+ * `message.content.[].input.<field>` no longer carries, so a legacy path already committed under
+ * a built-in tool's `input` and one committed under an MCP tool's `input` are indistinguishable
+ * from the path alone.
  *
  * Rather than leaving every such path exactly as committed forever, `sanitizeBaseline` also takes
  * the FRESH run's own model (`generate.ts` already has it before this call, from the same
@@ -52,9 +55,34 @@ import {
  */
 
 /**
+ * Folds a committed child of the top-level `mcpMeta` that keySafety.ts's `MCP_META_KNOWN_CHILDREN`
+ * does not document onto `mcpMeta.[dynamic-key]`, dropping everything under it — exactly what a
+ * fresh `walkValue` records (fieldWalker.ts), however safe the name looks (`mcpMeta.resource_list`).
+ * Only a path whose FIRST segment is `mcpMeta` qualifies (a deeper `message.mcpMeta` is another
+ * field), and any `[]` right after it is skipped first, since an array-valued `mcpMeta` is walked
+ * element by element. Idempotent: the placeholder it writes is itself judged an unknown child and
+ * rewritten to the same placeholder.
+ */
+function foldUnknownMcpMetaChild(segments: string[]): string[] {
+  if (segments[0] !== MCP_META_FIELD) {
+    return segments;
+  }
+  let childIndex = 1;
+  while (segments[childIndex] === ARRAY_PATH_SEGMENT) {
+    childIndex += 1;
+  }
+  if (childIndex >= segments.length || !isUnknownMcpMetaChild(segments[childIndex])) {
+    return segments;
+  }
+  return [...segments.slice(0, childIndex), DYNAMIC_KEY_SEGMENT];
+}
+
+/**
  * Re-checks one dotted field path segment by segment against the current rules, mirroring
- * schemaAggregator.ts's `walkValue` traversal exactly so a sanitized legacy path can never
+ * fieldWalker.ts's `walkValue` traversal exactly so a sanitized legacy path can never
  * diverge from what a fresh run would produce for the same underlying data:
+ *  - A child of the top-level `mcpMeta` outside its documented set is folded first, together with
+ *    everything under it (`foldUnknownMcpMetaChild`), before the per-segment rules below run.
  *  - A segment that's already one of the aggregator's own safe placeholders (ARRAY_PATH_SEGMENT/
  *    DYNAMIC_KEY_SEGMENT) is kept as-is.
  *  - A segment that fails `isSchemaLikeKey` on its own merits (e.g. an opaque id, or an
@@ -66,7 +94,7 @@ import {
  *    whatever comes next collapses onto one trailing DYNAMIC_KEY_SEGMENT.
  */
 function sanitizePath(path: string): string {
-  const segments = path.split('.');
+  const segments = foldUnknownMcpMetaChild(path.split('.'));
   const sanitized: string[] = [];
   let underContainer = false;
 
@@ -94,11 +122,12 @@ function sanitizePath(path: string): string {
 }
 
 /** The exact flattened-path shape `isMcpToolUseInputKey` (keySafety.ts) would judge from a
- * `message.content[]` tool_use block's sibling `name` field — the one shape `sanitizePath` above
- * can't re-derive from a bare dotted path alone (see the module doc comment). */
+ * `message.content[]` block's sibling `name` field, whatever the block's `type` — the one shape
+ * `sanitizePath` above can't re-derive from a bare dotted path alone (see the module doc
+ * comment). */
 const TOOL_USE_INPUT_PATH_PREFIX = `message.content.${ARRAY_PATH_SEGMENT}.input.`;
 
-/** True when `path` is exactly one segment below a `message.content[].input` tool_use block —
+/** True when `path` is exactly one segment below a `message.content[].input` field —
  * where a built-in tool's own parameter name and a legacy MCP server's own parameter name are
  * indistinguishable from the path alone. Excludes a path `sanitizePath` already collapsed onto
  * DYNAMIC_KEY_SEGMENT for an unrelated reason (an opaque id, an Object.prototype member, ...) —
@@ -137,7 +166,7 @@ function reconcileToolUseInputPath(path: string, freshPaths: ReadonlySet<string>
  * unavoidable once the per-field detail has already been collapsed into aggregate counts; still
  * strictly safer than leaving the literal paths committed forever. Map-based (not a plain-object
  * accumulator), matching this repo's convention wherever a key is built from a transcript's own
- * text — see schemaAggregator.ts's own note on why. `freshPaths` is this same bucket's field-path
+ * text — see fieldWalker.ts's own note on why. `freshPaths` is this same bucket's field-path
  * set from the fresh run (see `reconcileToolUseInputPath` above) — empty when the fresh run has
  * no bucket by this name at all.
  */

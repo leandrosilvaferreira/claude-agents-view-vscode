@@ -248,3 +248,91 @@ describe('sanitizeBaseline — reconciles message.content.[].input.* against the
     expect(sanitized.types.assistant.fields[path]).toBeUndefined();
   });
 });
+
+// Sibling top-level describe (not nested above): `mcpMeta` is a top-level field of a `user` line
+// carrying an MCP tool result. Three children are documented (`_meta`, `structuredContent`,
+// `structuredContentOmitted`); a baseline committed before the rule existed can still hold any
+// other child literally — a name only the MCP server knew, safe-looking or not.
+describe('sanitizeBaseline — legacy mcpMeta children outside the allowlist', () => {
+  const MCP_META_DYNAMIC_PATH = 'mcpMeta.[dynamic-key]';
+
+  function userFields(fields: Record<string, FieldObservation>): SchemaObservationModel {
+    return makeModel({ types: { user: makeTypeObservation({ fields }) } });
+  }
+
+  it('folds a literal child that looks like a safe identifier, with its whole subtree, onto mcpMeta.[dynamic-key]', () => {
+    const baseline = userFields({
+      'mcpMeta.resource_list': makeField(),
+      'mcpMeta.resource_list.items': makeField(),
+      'mcpMeta.resource_list.items.[].repo_owner': makeField(),
+    });
+
+    const fields = sanitizeBaseline(baseline).types.user.fields;
+
+    expect(Object.keys(fields)).toEqual([MCP_META_DYNAMIC_PATH]);
+  });
+
+  it('merges the colliding paths like every other collapse: counts summed, versions widened, types unioned', () => {
+    const baseline = userFields({
+      'mcpMeta.resource_list': makeField({
+        types: ['string'],
+        presentCount: 3,
+        firstSeenVersion: '2.1.9',
+        lastSeenVersion: '2.1.10',
+      }),
+      'mcpMeta.other_extra.nested': makeField({
+        types: ['number'],
+        presentCount: 2,
+        firstSeenVersion: '2.1.8',
+        lastSeenVersion: '2.1.9',
+      }),
+    });
+
+    const fields = sanitizeBaseline(baseline).types.user.fields;
+
+    expect(fields[MCP_META_DYNAMIC_PATH]).toEqual({
+      types: ['number', 'string'],
+      presentCount: 5,
+      firstSeenVersion: '2.1.8',
+      lastSeenVersion: '2.1.10',
+    });
+  });
+
+  it('leaves the documented children, the bare mcpMeta path and a deeper mcpMeta exactly as committed', () => {
+    const paths = [
+      'mcpMeta',
+      'mcpMeta._meta',
+      'mcpMeta._meta.[dynamic-key]',
+      'mcpMeta.structuredContent',
+      'mcpMeta.structuredContent.[dynamic-key]',
+      'mcpMeta.structuredContentOmitted',
+      'message.mcpMeta.resource_list',
+    ];
+    const baseline = userFields(Object.fromEntries(paths.map((path) => [path, makeField({ presentCount: 4 })])));
+
+    expect(sanitizeBaseline(baseline).types.user.fields).toEqual(baseline.types.user.fields);
+  });
+
+  it('is idempotent: sanitizing an already-sanitized baseline changes nothing', () => {
+    const baseline = userFields({
+      'mcpMeta.resource_list.items': makeField({ presentCount: 2 }),
+      'mcpMeta.other_extra': makeField({ presentCount: 1 }),
+      'mcpMeta.structuredContentOmitted': makeField(),
+    });
+
+    const once = sanitizeBaseline(baseline);
+
+    expect(sanitizeBaseline(once)).toEqual(once);
+  });
+
+  it('mirrors the aggregator for an array-valued mcpMeta: mcpMeta.[].<child> folds onto mcpMeta.[].[dynamic-key]', () => {
+    const baseline = userFields({
+      'mcpMeta.[].resource_list': makeField(),
+      'mcpMeta.[].structuredContentOmitted': makeField(),
+    });
+
+    const fields = sanitizeBaseline(baseline).types.user.fields;
+
+    expect(Object.keys(fields).sort()).toEqual(['mcpMeta.[].[dynamic-key]', 'mcpMeta.[].structuredContentOmitted']);
+  });
+});

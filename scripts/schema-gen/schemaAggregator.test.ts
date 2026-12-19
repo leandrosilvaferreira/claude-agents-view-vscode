@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { ParseError, ParsedLine, WalkResult } from './corpusWalker';
-import { aggregateSchema } from './schemaAggregator';
+import { aggregateSchema, ARRAY_PATH_SEGMENT, DYNAMIC_KEY_SEGMENT } from './schemaAggregator';
 
 function parsedLine(
   value: Record<string, unknown>,
@@ -362,5 +362,113 @@ describe('aggregateSchema — call-started tool input at the top level of the li
 
     expect(paths).toContain('input.command');
     expect(paths).not.toContain('input.[dynamic-key]');
+  });
+});
+
+const MCP_TOOL_NAME = 'mcp__acme__create_thing';
+const UNSEEN_LINE_KIND = 'future-call-kind';
+const INPUT_DYNAMIC_PATH = `input.${DYNAMIC_KEY_SEGMENT}`;
+
+/** Every field path recorded for one line, whichever bucket (typed or not) it landed in. */
+async function recordedPaths(line: Record<string, unknown>): Promise<string[]> {
+  const { model } = await aggregateSchema(toResults([parsedLine(line)]));
+  return Object.values({ ...model.types, ...model.unknownTypes }).flatMap((bucket) => Object.keys(bucket.fields));
+}
+
+// Sibling top-level describe (not nested above): a tool call is recognised by its own `name`, never
+// by the `type` of the line that carries it. Claude Code keeps adding line kinds that mirror a call
+// (`tool_use` block, `call-started`, ...) and a `type` allowlist fails open on the first kind it has
+// not heard of — so none of these cases may depend on `type`.
+describe('aggregateSchema — tool-call guards are judged from `name`, whatever the line type', () => {
+  /** A standalone line carrying a tool call's `name` + `input` at the top level; no `type` key at all when undefined. */
+  function standaloneCall(type: string | undefined, name: string, input: Record<string, unknown>) {
+    return { ...(type === undefined ? {} : { type }), name, input };
+  }
+
+  it.each(['text', UNSEEN_LINE_KIND, undefined])(
+    'collapses the input of a standalone MCP-named line of type %j onto input.[dynamic-key]',
+    async (type) => {
+      const input = { repo_owner: 'x', issue_body: [{ id: 'y' }] };
+
+      const paths = await recordedPaths(standaloneCall(type, MCP_TOOL_NAME, input));
+
+      expect(paths).toContain(INPUT_DYNAMIC_PATH);
+      expect(paths.some((path) => path.includes('repo_owner') || path.includes('issue_body'))).toBe(false);
+    },
+  );
+
+  it('collapses the input of a nested message.content[] block whatever its type', async () => {
+    const block = { type: 'text', id: 'toolu_1', name: MCP_TOOL_NAME, input: { repo_owner: 'x' } };
+
+    const paths = await recordedPaths({ type: 'assistant', message: { role: 'assistant', content: [block] } });
+
+    expect(paths).toContain(`message.content.${ARRAY_PATH_SEGMENT}.input.${DYNAMIC_KEY_SEGMENT}`);
+    expect(paths).not.toContain('message.content.[].input.repo_owner');
+  });
+
+  it('collapses the input of a StructuredOutput line of a type nobody has seen yet', async () => {
+    const paths = await recordedPaths(standaloneCall(UNSEEN_LINE_KIND, 'StructuredOutput', { someProjectField: 'x' }));
+
+    expect(paths).toContain(INPUT_DYNAMIC_PATH);
+    expect(JSON.stringify(paths)).not.toContain('someProjectField');
+  });
+
+  it("keeps a built-in tool's parameter names whatever the line type", async () => {
+    const paths = await recordedPaths(standaloneCall(UNSEEN_LINE_KIND, 'Bash', { command: 'ls' }));
+
+    expect(paths).toContain('input.command');
+    expect(paths).not.toContain(INPUT_DYNAMIC_PATH);
+  });
+
+  it.each(['mcp_server', 'MCP__acme__tool'])(
+    'keeps the input names of a record whose name %j lacks the exact mcp__ prefix',
+    async (name) => {
+      const paths = await recordedPaths(standaloneCall(UNSEEN_LINE_KIND, name, { command: 'ls' }));
+
+      expect(paths).toContain('input.command');
+    },
+  );
+});
+
+// Sibling top-level describe (not nested above): `mcpMeta` is a top-level field of a `user` line
+// carrying an MCP tool result. Three children are documented (`_meta`, `structuredContent`,
+// `structuredContentOmitted`); any other child is whatever the MCP server returned, so its name
+// must never reach the schema — even when it looks like a safe identifier.
+describe('aggregateSchema — the top-level mcpMeta only keeps its documented children', () => {
+  const userPaths = (extra: Record<string, unknown>) => recordedPaths({ type: 'user', ...extra });
+
+  it('collapses a child that looks like a safe identifier and never walks its subtree', async () => {
+    const paths = await userPaths({ mcpMeta: { resource_list: { items: [{ repo_owner: 'acme' }] } } });
+
+    expect(paths.filter((path) => path.startsWith('mcpMeta.'))).toEqual(['mcpMeta.[dynamic-key]']);
+  });
+
+  it('keeps all three documented children under their own names', async () => {
+    const mcpMeta = { _meta: { traceId: 'x' }, structuredContent: { field: 1 }, structuredContentOmitted: true };
+
+    const paths = await userPaths({ mcpMeta });
+
+    expect(paths.filter((path) => path.startsWith('mcpMeta.')).sort()).toEqual([
+      'mcpMeta._meta',
+      'mcpMeta._meta.[dynamic-key]',
+      'mcpMeta.structuredContent',
+      'mcpMeta.structuredContent.[dynamic-key]',
+      'mcpMeta.structuredContentOmitted',
+    ]);
+  });
+
+  it('does not touch a nested object that merely happens to be called mcpMeta', async () => {
+    const paths = await userPaths({ message: { mcpMeta: { resource_list: 'x' } } });
+
+    expect(paths).toContain('message.mcpMeta.resource_list');
+  });
+
+  it('applies the same rule to the elements of an array-valued mcpMeta', async () => {
+    const paths = await userPaths({ mcpMeta: [{ resource_list: 1, structuredContentOmitted: false }] });
+
+    expect(paths.filter((path) => path.startsWith('mcpMeta.[].')).sort()).toEqual([
+      'mcpMeta.[].[dynamic-key]',
+      'mcpMeta.[].structuredContentOmitted',
+    ]);
   });
 });

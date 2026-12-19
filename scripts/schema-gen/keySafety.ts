@@ -1,6 +1,6 @@
 /**
  * Decides whether an object key is safe to keep literally — as a schema field-path segment
- * (schemaAggregator.ts) or as a fixture's JSON key (redact.ts) — versus one that must be treated
+ * (fieldWalker.ts) or as a fixture's JSON key (redact.ts) — versus one that must be treated
  * as untrusted, content-derived text.
  *
  * Every currently-known real transcript key is a short, plain JS identifier (`type`, `message`,
@@ -10,7 +10,7 @@
  * that shape (and any future field with the same problem) before a key's own text — not just
  * its value — ends up in a generated artifact.
  *
- * Four known gaps in judging a key by shape alone, all closed by what's below:
+ * Five known gaps in judging a key by shape alone, all closed by what's below:
  *  - A key can look like a plain identifier (pass `SCHEMA_LIKE_KEY`) yet still be an inherited
  *    `Object.prototype` member name (`constructor`, `toString`, `__proto__`, ...) — dangerous
  *    downstream via `key in obj`/`obj[key]` reads and writes. `isSchemaLikeKey` itself rejects
@@ -30,13 +30,22 @@
  *    `KNOWN_DYNAMIC_KEY_CONTAINERS` and `OPAQUE_KEY_CONTAINERS`.
  *  - A key can be a normal, safe, widely-shared field name (`input`) whose value is only
  *    untrusted third-party content *sometimes* — depending on a SIBLING field's value, not on
- *    the key or its container at all. A tool call's `input` — in a `message.content[]` block, or at
- *    the top level of a standalone `call-started` line — holds a built-in tool's own well-known
- *    parameters (Bash's `command`, Read's `file_path`) when `name` is a built-in tool, but an MCP
- *    server's own arbitrary parameter names when `name` was minted by that server
- *    (`mcp__<server>__<tool>`). Neither `isSchemaLikeKey` nor
- *    `isKnownDynamicKeyContainer` can see a sibling field, so this needs its own check; see
- *    `isMcpToolUseInputKey`.
+ *    the key or its container at all. A tool call's `input` holds a built-in tool's own
+ *    well-known parameters (Bash's `command`, Read's `file_path`) when the sibling `name` is a
+ *    built-in tool, but an MCP server's own arbitrary parameter names when `name` was minted by
+ *    that server (`mcp__<server>__<tool>`). The call is recognised by that `name` alone,
+ *    whatever the `type` of the line that carries it — a `message.content[]` tool_use block, a
+ *    standalone `call-started` line, or a line kind Claude Code has not written yet. A `type`
+ *    allowlist fails open on the first kind it does not list (Claude Code 2.1.353's
+ *    `call-started` leaked MCP parameter names exactly that way); a name check does not. Neither
+ *    `isSchemaLikeKey` nor `isKnownDynamicKeyContainer` can see a sibling field, so this needs
+ *    its own check; see `isMcpToolUseInputKey`.
+ *  - A key can name a documented field whose CHILDREN are third-party: the top-level `mcpMeta`
+ *    of a `user` line that carries an MCP tool result. Only three children are documented
+ *    (`_meta`, `structuredContent`, `structuredContentOmitted`); any other one is a name the MCP
+ *    server chose, however much it looks like a plain identifier (`resource_list`), so
+ *    `isSchemaLikeKey` accepts it and no container name marks it. Callers judge it against an
+ *    allowlist instead; see `MCP_META_KNOWN_CHILDREN` and `isUnknownMcpMetaChild`.
  */
 
 /**
@@ -52,7 +61,7 @@ const SCHEMA_LIKE_KEY = /^[A-Za-z_$][A-Za-z0-9_$]{0,63}$/;
  * `Object.prototype`'s own member names (`constructor`, `toString`, `__proto__`,
  * `hasOwnProperty`, ...) are themselves plain JS identifiers, so `SCHEMA_LIKE_KEY` alone
  * accepts them — but every plain `{}` inherits them, so a downstream `key in obj` /
- * `obj[key]` read (schemaModel.ts, schemaAggregator.ts) silently resolves to the *inherited*
+ * `obj[key]` read (schemaModel.ts, fieldWalker.ts) silently resolves to the *inherited*
  * built-in instead of "not present", and `obj[key] = ...` for `key === '__proto__'`
  * specifically repoints the object's own prototype instead of creating a property (redact.ts).
  * Checked dynamically against the real `Object.prototype` (not a hardcoded name list) so it
@@ -133,39 +142,25 @@ export function isKnownDynamicKeyContainer(key: string): boolean {
   return KNOWN_DYNAMIC_KEY_CONTAINERS.has(key) || OPAQUE_KEY_CONTAINERS.has(key);
 }
 
-/**
- * `type` values of an object that carries ONE tool call's own `name` + `input`: a
- * `message.content[]` tool_use block, or the standalone `call-started` line Claude Code writes
- * when a call begins — the same pair, but at the TOP LEVEL of the line with no `message` wrapper.
- * Both hold the same third-party parameter names, so both get the sibling-context guards below;
- * recognising only `tool_use` left a `call-started` line's `input` keys uncollapsed.
- */
-const TOOL_CALL_RECORD_TYPES: ReadonlySet<string> = new Set(['tool_use', 'call-started']);
-
-function isToolCallRecord(container: Record<string, unknown>): boolean {
-  return typeof container.type === 'string' && TOOL_CALL_RECORD_TYPES.has(container.type);
-}
-
 const MCP_TOOL_NAME_PREFIX = 'mcp__';
 
 /**
- * True when `container` is a tool-call record (`isToolCallRecord`: a `message.content[]` tool_use
- * block or a standalone `call-started` line) whose `name` was minted by an MCP server, and `key`
- * is that record's `input` field. An MCP server defines its own tool
- * parameter names — exactly as untrusted/third-party as `structuredContent`'s fields — but
- * `input` is an ordinary field name every tool call has, including a BUILT-IN tool's
- * (Bash's `command`, Read's `file_path`), whose own parameter names must keep recording
- * normally. That makes this judgeable only from a SIBLING field's value (`type`/`name`), never
- * from `key`'s own name or shape the way `isKnownDynamicKeyContainer`/`isSchemaLikeKey` above
- * can — so callers pass the object `key` was read from as `container` alongside `key` itself.
+ * True when `key` is the `input` of a tool call whose `name` was minted by an MCP server
+ * (`mcp__<server>__<tool>`). An MCP server defines its own tool parameter names — exactly as
+ * untrusted/third-party as `structuredContent`'s fields — but `input` is an ordinary field name
+ * every tool call has, including a BUILT-IN tool's (Bash's `command`, Read's `file_path`), whose
+ * own parameter names must keep recording normally. That makes this judgeable only from a
+ * SIBLING field's value (`name`), never from `key`'s own name or shape the way
+ * `isKnownDynamicKeyContainer`/`isSchemaLikeKey` above can — so callers pass the object `key` was
+ * read from as `container` alongside `key` itself.
+ *
+ * Judged from the sibling `name` alone, whatever the line's `type`: a `message.content[]`
+ * tool_use block, a standalone `call-started` line and a line kind Claude Code has not written
+ * yet all carry the same `name` + `input` pair, and a `type` allowlist fails open on the first
+ * kind it does not list.
  */
 export function isMcpToolUseInputKey(container: Record<string, unknown>, key: string): boolean {
-  return (
-    key === 'input' &&
-    isToolCallRecord(container) &&
-    typeof container.name === 'string' &&
-    container.name.startsWith(MCP_TOOL_NAME_PREFIX)
-  );
+  return key === 'input' && typeof container.name === 'string' && container.name.startsWith(MCP_TOOL_NAME_PREFIX);
 }
 
 const STRUCTURED_OUTPUT_TOOL_NAME = 'StructuredOutput';
@@ -173,18 +168,49 @@ const STRUCTURED_OUTPUT_ATTACHMENT_TYPE = 'structured_output';
 
 /**
  * True when `key` holds the caller-defined result of a structured-output request: the `input` of
- * the built-in `StructuredOutput` tool call (a tool_use block or a standalone `call-started`
- * line — see `isToolCallRecord`), or the `data` of the `structured_output`
- * attachment that echoes it (workflow and subagent runs; both shapes predate 2.1.280). Both are a JSON
+ * the built-in `StructuredOutput` tool call (recognised by its sibling `name`, whatever the line's
+ * `type` — see `isMcpToolUseInputKey`), or the `data` of the `structured_output` attachment that
+ * echoes it (workflow and subagent runs; both shapes predate 2.1.280). Both are a JSON
  * schema someone else wrote, so their field names are project vocabulary — a real run added about
  * 25 business-domain names of a private project to the committed observations and
  * TypeScript reference, though every value was redacted. Like isMcpToolUseInputKey above, `input`
  * and `data` are ordinary field names elsewhere (Bash's own parameters, other attachments), so
- * this is judgeable only from a SIBLING field (`name` / `type`), never from `key` alone.
+ * this is judgeable only from a SIBLING field (`name` for `input`, `type` for the attachment's
+ * `data`), never from `key` alone.
  */
 export function isStructuredOutputPayloadKey(container: Record<string, unknown>, key: string): boolean {
   if (key === 'input') {
-    return isToolCallRecord(container) && container.name === STRUCTURED_OUTPUT_TOOL_NAME;
+    return container.name === STRUCTURED_OUTPUT_TOOL_NAME;
   }
   return key === 'data' && container.type === STRUCTURED_OUTPUT_ATTACHMENT_TYPE;
+}
+
+/** The top-level line field that carries an MCP tool result's metadata (`user` lines). */
+export const MCP_META_FIELD = 'mcpMeta';
+
+/**
+ * The only children of the top-level `MCP_META_FIELD` object that are documented. `_meta` and
+ * `structuredContent` are also opaque containers (`KNOWN_DYNAMIC_KEY_CONTAINERS` /
+ * `OPAQUE_KEY_CONTAINERS`), so their own children collapse by name; `structuredContentOmitted` is
+ * a plain flag. Every other child is a name the MCP server chose, and shape alone cannot tell it
+ * from a field name (`resource_list` passes `isSchemaLikeKey`), so this is an allowlist, not a
+ * denylist: an unknown child collapses, and growing the set is a reviewed decision —
+ * keySafety.test.ts pins the exact members.
+ */
+export const MCP_META_KNOWN_CHILDREN: ReadonlySet<string> = new Set([
+  '_meta',
+  'structuredContent',
+  'structuredContentOmitted',
+]);
+
+/**
+ * True when `key`, read off the top-level `MCP_META_FIELD` object, is not one of its documented
+ * children (`MCP_META_KNOWN_CHILDREN`) and must be treated like a dynamic-key map's key. Only the
+ * child name is judged here; whether the object being walked IS the top-level `mcpMeta` is each
+ * caller's own call, since each one tracks its position differently (fieldWalker.ts via a
+ * walk flag, redact.ts via key + depth, sanitizeBaseline.ts via the first path segment) — a nested
+ * object that merely happens to be called `mcpMeta` is none of this rule's business.
+ */
+export function isUnknownMcpMetaChild(key: string): boolean {
+  return !MCP_META_KNOWN_CHILDREN.has(key);
 }
