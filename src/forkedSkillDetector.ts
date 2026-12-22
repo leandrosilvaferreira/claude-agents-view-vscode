@@ -1,4 +1,4 @@
-import { SubAgent } from './types';
+import { Session, SubAgent } from './types';
 import type { LogEntry } from './logParser';
 
 /**
@@ -89,31 +89,35 @@ function parseForkedSkillLaunchPayload(content: string): ForkedSkillPayload | un
 }
 
 /**
- * The MODEL-invoked variant of the forked skill above. Since Claude Code ~2.1.288 (observed on
- * 2.1.288-2.1.289), a `context: fork` skill the model calls through the built-in `Skill` tool also runs as a
- * backgrounded subagent (real `/code-review` runs took about 45 minutes to 3.5 hours), yet nothing at the
- * launch says so: the assistant turn holds a plain `tool_use {name:"Skill", input:{skill, args}}`, identical to an
- * INLINE skill call (the common case: it runs in the main thread and is never a subagent), and no
- * `<forked-skill-launch>` system entry is written. The signal is the tool_result ~150ms later, whose
- * entry carries `toolUseResult: {success, commandName, status:"forked", background:true, agentId,
- * result:"Running in the background as @<skill>"}` — an inline call gets just `{success,
- * commandName}`. That is why this reads the RESULT, not the launch (all 11 forked launches in the
- * local real corpus carry it; the inline results carry no `status`).
+ * The MODEL-invoked variant of the forked skill above (Claude Code ~2.1.288+): a `context: fork` skill the
+ * model calls through the built-in `Skill` tool runs as a subagent, yet nothing at the launch says so: the
+ * assistant turn holds a plain `tool_use {name:"Skill", input:{skill, args}}`, identical to an INLINE skill
+ * call (the common case: it runs in the main thread and is never a subagent), and no
+ * `<forked-skill-launch>` system entry is written. Only the tool_result says so, with `toolUseResult:
+ * {success, commandName, status:"forked", agentId, result}` — an inline call gets just `{success,
+ * commandName}`. It comes in two timings:
+ *  - `background: true` (observed on 2.1.288-2.1.289): an ACK ~150ms after the call, while the skill runs
+ *    for about 45 minutes to 3.5 hours; a <task-notification> completes it.
+ *  - no `background` key (seen since 2.1.325): SYNCHRONOUS. The result lands when the fork ends (97s to 46min)
+ *    and is its completion. While it runs, carriedOverSubagents.ts's adoptRunningSkillForks lists the row
+ *    from the agent's sidecar, which needs the unanswered `Skill` calls tracked here.
  *
- * Keyed by the Skill tool_use's id, NOT by the agentId as detectForkedSkillLaunch does: the eventual
+ * Keyed by the Skill tool_use's id, NOT by the agentId as detectForkedSkillLaunch does: a background fork's
  * <task-notification> always carries `<task-id>` (the agentId) and usually this id as its
  * `<tool-use-id>` too, so subagentCompletion.ts's plain map-key lookup resolves it. A `<task-id>`-only
  * notification (2 of 11 real first completions, e.g. after the fork was messaged mid-run; also a
  * re-woken run's) resolves through markStoppedByTaskId's `.agentId` match instead, so the subagent must
  * carry its agentId. Name/task come from `commandName` here, not from the sidecar
- * (subagentMetadata.ts): `agent-<agentId>.meta.json` carries no `toolUseId`, so its join never
- * matches — the same as on the forked-skill-launch path.
+ * (subagentMetadata.ts). Older CLIs and headless runs write `agent-<agentId>.meta.json` without a
+ * `toolUseId`, so that join never matches (as on the forked-skill-launch path); IDE sessions on 2.1.353+
+ * write it, which is what adoptRunningSkillForks lists a running fork by.
  *
  * `seen` is subagentDetector.ts's re-appended-history guard (`seenToolUseIds`, see its doc comment),
  * inlined as a has/add because importing subagentDetector from here would create an import cycle.
  * Claude Code re-writes earlier lines verbatim on relocate/resume, and replaying this result would
- * `set()` a fresh 'working' entry over a subagent that already finished. The ACK itself is never read
- * as a completion: subagentLaunchAck.ts's isAsyncLaunchAck accepts `status: 'forked'`.
+ * `set()` a fresh 'working' entry over a subagent that already finished. A background ACK is never read
+ * as a completion (subagentLaunchAck.ts's isAsyncLaunchAck); a synchronous result is, by detectCompletions,
+ * which runs after this.
  *
  * Claude-Code-only: Antigravity has no Skill tool and its entries never carry `toolUseResult`, so
  * the `status` gate simply never matches there — no explicit no-op branch is needed.
@@ -138,10 +142,37 @@ export function detectForkedSkillResult(
       ...fork,
       id: block.tool_use_id,
       status: 'working',
-      // The ACK says `background: true` — feeds subagentCompletion.ts's detectAgentsKilled, like the
-      // launch above.
-      isBackground: true,
     });
+  }
+}
+
+/** Name and task of a model-invoked fork's row, the same whether listed from disk or from its result. */
+export function skillForkLabel(skill: string): Pick<SubAgent, 'name' | 'task'> {
+  return { name: skill || 'Agent', task: skill ? `/${skill}` : 'Delegate task' };
+}
+
+/** A synchronous fork runs inside its `Skill` call, so an unanswered call is what lets its agent be listed
+ * from disk: this keeps `session.unansweredSkillCalls`. `seen` skips a re-appended copy of a call already
+ * answered as forked. Claude Code only. LogParser calls it for every line, after detectSubagents. */
+export function noteSkillCalls(json: LogEntry, session: Session, seen: Set<string>): void {
+  // The shutdown snapshot ends the process that ran the open calls. Without this, a cold parse of the resumed
+  // session lists a dead fork as running: the snapshot is read before its row exists.
+  if (json.type === 'cost-state' && json.isSidechain !== true) session.unansweredSkillCalls?.clear();
+  const content = json.message?.content;
+  if (session.type !== 'claude-code' || !Array.isArray(content)) return;
+  for (const block of content) {
+    noteSkillBlock(block, session, seen);
+  }
+}
+
+type ContentBlock = Exclude<NonNullable<NonNullable<LogEntry['message']>['content']>, string>[number];
+
+function noteSkillBlock(block: ContentBlock, session: Session, seen: Set<string>): void {
+  if (block.type === 'tool_result') {
+    session.unansweredSkillCalls?.delete(block.tool_use_id ?? '');
+  } else if (block.name === 'Skill' && block.id && !seen.has(block.id)) {
+    const skill = typeof block.input?.skill === 'string' ? block.input.skill.replace(/^\//, '') : '';
+    (session.unansweredSkillCalls ??= new Map()).set(block.id, skill);
   }
 }
 
@@ -150,12 +181,15 @@ export function detectForkedSkillResult(
  * non-string or empty agentId is a silent no-op (as in parseForkedSkillLaunchPayload), and a missing
  * or non-string commandName falls back to the generic name/task every other detector uses. agentId is
  * required in the result (it is optional on SubAgent): nested attach, rewake and the `<task-id>`
- * fallback all need it, and the sidecar has no toolUseId to supply it. */
-function readForkedSkillAck(json: LogEntry): (Pick<SubAgent, 'name' | 'task'> & { agentId: string }) | undefined {
+ * fallback all need it, and on older CLIs and headless runs the sidecar has no toolUseId to supply it. */
+function readForkedSkillAck(
+  json: LogEntry,
+): (Pick<SubAgent, 'name' | 'task' | 'isBackground'> & { agentId: string }) | undefined {
   const result = json.toolUseResult;
   if (result?.status !== 'forked' || typeof result.agentId !== 'string' || !result.agentId) {
     return undefined;
   }
   const skill = typeof result.commandName === 'string' ? result.commandName : '';
-  return { agentId: result.agentId, name: skill || 'Agent', task: skill ? `/${skill}` : 'Delegate task' };
+  // isBackground feeds subagentCompletion.ts's detectAgentsKilled, which spares a synchronous agent.
+  return { agentId: result.agentId, ...skillForkLabel(skill), isBackground: result.background === true };
 }

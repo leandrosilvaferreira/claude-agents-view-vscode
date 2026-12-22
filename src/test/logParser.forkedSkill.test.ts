@@ -70,6 +70,20 @@ describe('model-invoked forked Skill (real 2.1.289 capture)', () => {
     });
   });
 
+  // A synchronous fork (seen since 2.1.325): no `background` key, no notification, the result IS the completion.
+  it.each([undefined, false])('stops the subagent on its own result when background is %s', (background) => {
+    const entry = JSON.parse(RAW[FORKED_RESULT]) as LogEntry & { toolUseResult: Record<string, unknown> };
+    const synchronous = { ...entry, toolUseResult: { ...entry.toolUseResult, background } };
+
+    const session = parseLines([...RAW.slice(0, FORKED_RESULT), JSON.stringify(synchronous)]);
+
+    expect(subagent(session, FORKED)).toMatchObject({
+      status: 'stopped',
+      stoppedAt: timestampOf(FORKED_RESULT),
+      isBackground: false,
+    });
+  });
+
   it('stops the subagent on its <task-notification>', () => {
     const sub = subagent(parseLines(RAW), FORKED);
 

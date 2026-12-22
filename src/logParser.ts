@@ -5,6 +5,7 @@ import { Session, SubAgent } from './types';
 import { extractRenamedTitle, extractSessionName, isKnownWorktreeAutoStamp } from './nameExtractor';
 import { ProjectPathResolver } from './projectPathResolver';
 import { detectSubagents } from './subagentDetector';
+import { noteSkillCalls } from './forkedSkillDetector';
 import { enrichSubagentMetadata } from './subagentMetadata';
 import { LogEntry, isApiRequestBlob } from './transcriptEntry';
 import { trackTurnSignals, trackApiErrorSignal, trackShutdownSignal } from './turnSignals';
@@ -152,7 +153,7 @@ export class LogParser {
   }
 
   private parseLogLine(ctx: LogLineContext): void {
-    const { line, session, currentSubagents, stats, seenToolUseIds } = ctx;
+    const { line, session, stats } = ctx;
     if (!line.trim()) {
       return;
     }
@@ -180,10 +181,17 @@ export class LogParser {
 
       this.detectSessionTitle(json, session);
 
-      detectSubagents(json, currentSubagents, seenToolUseIds);
+      this.trackSubagents(json, ctx);
     } catch {
       // Ignore JSON parse errors
     }
+  }
+
+  /** The subagent side of one line: launches, resumes and completions, then the open `Skill` calls. Detection
+   * goes first so that a block the second cannot read (`null`) does not lose the launches before it. */
+  private trackSubagents(json: LogEntry, { session, currentSubagents, seenToolUseIds }: LogLineContext): void {
+    detectSubagents(json, currentSubagents, seenToolUseIds);
+    noteSkillCalls(json, session, seenToolUseIds);
   }
 
   /**

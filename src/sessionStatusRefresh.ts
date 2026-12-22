@@ -4,7 +4,7 @@ import { applyNestedAgentLiveness } from './sessionDedupe';
 import { refreshNestedSubagents } from './nestedSubagents';
 import { enrichSubagentMetadata } from './subagentMetadata';
 import { refreshRewokenSubagents } from './subagentRewake';
-import { adoptCarriedOverSubagents } from './carriedOverSubagents';
+import { adoptCarriedOverSubagents, adoptRunningSkillForks } from './carriedOverSubagents';
 
 /**
  * Refresh of every known session's status and subagent metadata. Called from
@@ -17,7 +17,7 @@ import { adoptCarriedOverSubagents } from './carriedOverSubagents';
  * assembleVisibleSessions uses for its own activePaths/now parameters. It is forwarded untouched
  * to computeSessionStatus.
  *
- * Four things happen per non-Codex session, in an order that matters, and all four run BEFORE
+ * Five things happen per non-Codex session, in an order that matters, and all five run BEFORE
  * `session.status` is computed:
  *
  * 1. enrichSubagentMetadata(session) fills a freshly-launched subagent's `agentId` from its
@@ -41,13 +41,15 @@ import { adoptCarriedOverSubagents } from './carriedOverSubagents';
  * 3. adoptCarriedOverSubagents(session) lists the agents `/clear` moved into this session, which
  *    has no launch line for them (see that file; every transcript read does it too, so that its
  *    lines reach them). After step 2, whose re-wake check then covers the entries adopted
- *    earlier; before step 4, which returns early on an empty list, what a session holds right after
+ *    earlier; before step 5, which returns early on an empty list, what a session holds right after
  *    a `/clear`.
- * 4. refreshNestedSubagents(session) attaches the grandchildren using the same `agentId`.
+ * 4. adoptRunningSkillForks(session) lists the forked skill still running inside an unanswered `Skill`
+ *    call, which only its sidecar shows. Before step 5, so its grandchildren attach on the same tick.
+ * 5. refreshNestedSubagents(session) attaches the grandchildren using the same `agentId`.
  *    See that function's own doc comment for why grandchild attachment runs on this cadence
  *    instead of on transcript parse to begin with.
  *
- * `session.status = computeSessionStatus(...)` runs LAST, after all four: its hasRunningAgents
+ * `session.status = computeSessionStatus(...)` runs LAST, after all five: its hasRunningAgents
  * check reads `sub.status` straight off `session.subagents`, so computing it any earlier would
  * miss a subagent step 2 just flipped back to 'working' on this very tick, under-reporting the
  * session itself as 'stopped' for one more refresh cycle.
@@ -63,6 +65,7 @@ export function refreshSessionStatuses(sessions: Session[], activityWindowMs: nu
       enrichSubagentMetadata(session);
       refreshRewokenSubagents(session);
       adoptCarriedOverSubagents(session);
+      adoptRunningSkillForks(session);
       refreshNestedSubagents(session);
     }
     session.status = computeSessionStatus(session, activityWindowMs);
