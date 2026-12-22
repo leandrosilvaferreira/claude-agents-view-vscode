@@ -11,7 +11,7 @@
 2. **Simplicity first** — minimum code that solves the problem. No speculative features, no abstractions for single-use code, no unrequested configurability, no error handling for impossible scenarios. If 200 lines could be 50, rewrite.
 3. **Surgical changes** — touch only what the request requires; match existing style; don't refactor, reformat, or "improve" adjacent code. Remove orphans _your_ change created; leave pre-existing dead code alone (mention it, don't delete it). Every changed line should trace directly to the user's request.
 4. **Goal-driven execution** — turn tasks into verifiable goals ("fix the bug" → "write a test that reproduces it, then make it pass"). For multi-step work, state a brief plan with a verify check per step, then loop until verified.
-5. **Main session = orchestrator — it does not implement.** Plan, decide, coordinate; ALL delegable implementation and analysis goes to a specialist subagent via `Agent`, parallel when scopes don't conflict.
+5. **Main session (Opus 5.6) = orchestrator — it does not implement or do heavy research.** Plan, decide, brief, integrate; ALL delegable implementation, research and analysis goes to specialist subagents on Sonnet 5.6 via `Agent`, every independent front in the same message. Model policy and the only exception: `.claude/rules/07-subagent-dispatch.md`.
 
 ## Stack
 
@@ -51,7 +51,7 @@ Skip it — implement inline — for typo/copy fixes, single-function edits, con
 
 When dispatching subagents, you MUST use the matching specialist agent from the table below — never the generic agent when a specialist is listed. Cross-reference the task type with the "When to use" column and pass the exact name as `subagent_type`.
 
-Model dispatch: an agent's frontmatter `model` wins; a generic dispatch or a project/user agent with no `model` in frontmatter is force-set to `sonnet` by a PreToolUse hook, so it never silently inherits this session's model — except namespaced plugin agents (`plugin:name`), left unrewritten since their frontmatter isn't reliably hook-resolvable. Pass `model` explicitly yourself for those, or to override for complex work: `haiku` for search/exploration, `sonnet` for implementation, `opus` for architectural judgment — cheapest tier that fits.
+Model dispatch: an agent's frontmatter `model` wins; a generic dispatch or a project/user agent with no `model` in frontmatter is force-set to `sonnet` by a PreToolUse hook, so it never silently inherits this session's model — except namespaced plugin agents (`plugin:name`), left unrewritten since their frontmatter isn't reliably hook-resolvable. Pass `model` explicitly yourself for those, or to override for complex work: `sonnet` for research, exploration, implementation and review, `opus` only for architectural judgment. The alias `sonnet` must resolve to Sonnet 5.6: `ANTHROPIC_DEFAULT_SONNET_MODEL` in the developer's own `~/.claude/settings.json`.
 
 | Agent                    | When to use                                                                                                                                                                                                                                                          |
 | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -131,10 +131,10 @@ subagents → dedupe/nest → render tree. All source under `src/`:
   are built with `canonicalJoin` (`fsPath.ts`) once, at construction.
 - **sessionStatusRefresh.ts** — the per-session refresh loop run on every poll tick and every
   coalesced watcher flush: subagent metadata enrichment, then rewake detection, then carried-over
-  agent adoption, then grandchild attachment, then status LAST — enrichment must run immediately
-  before the others so a freshly-available `agentId` is picked up the same tick, not the next
-  transcript parse, and status must run after all of them so a subagent 'working' this tick counts
-  (see its own doc comment). Extracted out of `sessionTreeDataProvider.ts` to stay under
+  agent adoption, then running skill-fork adoption, then grandchild attachment, then status LAST —
+  enrichment must run immediately before the others so a freshly-available `agentId` is picked up
+  the same tick, not the next transcript parse, and status must run after all of them so a subagent
+  'working' this tick counts (see its own doc comment). Extracted out of `sessionTreeDataProvider.ts` to stay under
   this repo's 350-line file budget and because vscode-free code here is directly
   unit-testable.
 - **sessionFileWatchers.ts** — the only place `vscode.workspace.createFileSystemWatcher` is
@@ -224,7 +224,9 @@ subagents → dedupe/nest → render tree. All source under `src/`:
   Four Claude launch shapes: classic `Agent` tool, `<forked-skill-launch>` on a
   `type:"system"` entry (a `context: fork` skill run as a slash command, like `/code-review`),
   the same fork started by the MODEL through the `Skill` tool — only its tool_result says so
-  (`status:"forked"`, 2.1.288+; `forkedSkillDetector.ts`'s `detectForkedSkillResult`) — and
+  (`status:"forked"`, 2.1.288+; `forkedSkillDetector.ts`'s `detectForkedSkillResult`): an ACK with
+  `background: true`, the completion itself without it (synchronous, seen since 2.1.325), so the parser
+  also keeps the unanswered `Skill` calls (`noteSkillCalls`) to list such a run meanwhile — and
   in-process teammates (grandchildren — deliberately not detected).
   Skips a launch/SendMessage `tool_use` id already seen earlier in the same file
   (`seenToolUseIds`/`isReplay`, Claude-only): Claude Code re-appends earlier history lines
@@ -252,13 +254,14 @@ subagents → dedupe/nest → render tree. All source under `src/`:
   session. Only a new line in a subagent's own transcript revives it (`subagentRewake.ts`).
 - **subagentLaunchAck.ts** — the launch/resume ACK half of `subagentCompletion.ts` (split out
   for the 350-line budget): the ACKs that must NOT read as completions (`async_launched`,
-  `teammate_spawned`, a model-invoked skill's `forked`, SendMessage's `resumedAgentId`, a
+  `teammate_spawned`, a model-invoked skill's `forked` with `background: true` — without it the
+  synchronous fork's result IS its completion — SendMessage's `resumedAgentId`, a
   queued-message `{success:true, pin}`,
   or a teammate-inbox send `{success:true, routing}`), plus what a launch `tool_result`
   records about the subagent (`agentId`, `isBackground`). Never stops a subagent.
 - **sidecarReader.ts** — reads the `agent-<id>.meta.json` sidecars from both candidate
-  directories (the transcript's own and the one `projectPath` encodes to — they differ
-  inside a worktree), dedupes across them, and caches by filename set so a refresh that
+  directories (the transcript's own and every one `projectPath` has encoded to — they can
+  differ on a Claude Code older than 2.1.352, inside a worktree), dedupes across them, and caches by filename set so a refresh that
   changed nothing re-parses nothing. `isSidecarMarkedStopped` reads the CLI's
   `finished`/`stoppedByUser` end flag fresh; absent means unknown, never running.
 - **subagentMetadata.ts** — fills a detected subagent's real name/model/`agentId` from
@@ -287,17 +290,25 @@ subagents → dedupe/nest → render tree. All source under `src/`:
   project; stopped by the end flag or the shutdown snapshot, working only while a recent line
   exists. Agents are listed before every read, so kill, completion and shutdown lines reach them;
   the first read, which finds the project directories, adopts and then reads again. Claude Code
-  only.
+  only. Its `adoptRunningSkillForks` (refresh tick) also lists a synchronous skill fork while it
+  runs: a sidecar whose `toolUseId` is an unanswered `Skill` call gives the row that id, so the
+  result completes it; same stop rules, and a shutdown snapshot closes the open calls. The sidecar
+  of a headless run or of 2.1.325 has no `toolUseId`, so such a fork shows only once it ends.
 - **transcriptTail.ts** — `lastLineTime` (newest line `timestamp`, read in a window growing from
   64 KiB to 16 MiB, cached by file size) and `mtimeOf`; never throws.
 - **nameExtractor.ts** — derives the session title from the first real user prompt,
   skipping slash-command scaffolding and `isMeta` turns.
-- **sessionDedupe.ts** — pure dedupe key, stable relevance ranking,
+- **sessionDedupe.ts** — dedupe key, stable relevance ranking,
   background-agent → launcher matching, `applyNestedAgentLiveness` (promotes a launcher to
   'working' when its matched nested agent still is, since `computeSessionStatus` only sees
-  same-file subagents), and `upsertIfMoreRelevant` (the collision-safe map insert
-  `sessionTreeDataProvider` uses instead of a raw `Map.set`, so a same-id stub left by
-  Claude Code's native worktree-entry can never overwrite the real session).
+  same-file subagents), `upsertIfMoreRelevant` (the collision-safe map insert, so a same-id
+  stub left by an older Claude Code's worktree entry can never overwrite the real session), and
+  `registerSession`, which wraps it at both of `sessionTreeDataProvider`'s insert points:
+  `EnterWorktree` RENAMES the transcript into the worktree's project directory, and the parse of
+  the old path would otherwise keep the slot — 'working', old branch, no subagents — for up to
+  `IDLE_CEILING`, because the new parse has no computed status until it is in the map. A
+  transcript gone from disk never takes or holds the slot; that check is this module's only `fs`
+  access.
 - **treeItems.ts** — the `vscode.TreeItem` subclasses (Brand/Session/SubAgentGroup/
   SubAgent/Message) + model-badge and relative-time formatting, and `buildRootItems` (the
   root rows, extracted from the provider's `getRootItems`).
@@ -386,7 +397,7 @@ Rules:
 - If graphify-out/wiki/index.md exists, use it for broad navigation instead of raw source browsing.
 - Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
 - After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).
-- Investigating code (file search, implementations, call sites, "where is X"): alongside graphify, dispatch specialist subagents (`model: haiku`) in parallel — never one at a time, never generic-only. Cuts investigation time.
+- Investigating code (file search, implementations, call sites, "where is X"): alongside graphify, dispatch specialist subagents (`model: sonnet`) in parallel — never one at a time, never generic-only. Cuts investigation time.
 
 ## obsidian-vault
 

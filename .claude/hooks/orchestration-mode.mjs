@@ -39,24 +39,21 @@ function readStdin() {
 
 const ORCHESTRATION_CONTEXT = `ORCHESTRATION MODE — MANDATORY
 
-Modo padrão OBRIGATÓRIO: a sessão principal PLANEJA, DELEGA e INTEGRA;
-os subagentes IMPLEMENTAM.
+Modo padrão OBRIGATÓRIO: a sessão principal (Opus 5.6) PLANEJA, DELEGA e INTEGRA;
+os subagentes (Sonnet 5.6) PESQUISAM e IMPLEMENTAM.
 
-- Antes de editar, quebre a tarefa em frentes independentes (arquivos ou camadas
-  que não se sobrepõem) e dispare um subagente por frente. Todas as chamadas do
-  Agent tool na MESMA mensagem, para rodarem em paralelo.
+- Antes de editar ou de pesquisar a fundo (corpus de transcripts, logs, muitos
+  arquivos), quebre a tarefa em frentes independentes (arquivos ou camadas que não
+  se sobrepõem) e dispare um subagente por frente. Todas as chamadas do Agent tool
+  na MESMA mensagem, para rodarem em paralelo.
 - Frentes que tocam o mesmo arquivo não vão em paralelo: serialize, ou faça você.
 - Cada subagente recebe: objetivo, arquivos que pode tocar, invariantes do
-  CLAUDE.md que valem ali e o critério de pronto (qual teste em 'tests/',
-  'pnpm test', 'pnpm dev:infra' ou 'pnpm typecheck' prova a mudança).
+  CLAUDE.md que valem ali e o critério de pronto (qual teste em 'src/test/',
+  'npm run test', 'npx tsc --noEmit' ou 'rtk proxy npm run lint' prova a mudança).
 - Use 'model: "sonnet"' nas chamadas do Agent tool. Só suba de modelo quando a
   frente exigir decisão arquitetural, não implementação.
-- Escolha o subagente pela 'description' do frontmatter dele, não por memória:
-  '.claude/agents/' tem vinte agentes e a lista chega inteira à sessão. Os três
-  que resolvem a maior parte das frentes deste repo: 'guard-reviewer' (isolamento
-  entre organizações, prompt injection, vazamento de credencial — o único que
-  conhece as invariantes daqui), 'Explore' para localizar código e
-  'general-purpose' para implementar.
+- Escolha o especialista pela tabela "Workflow & Agents" do CLAUDE.md, não por
+  memória; nunca o genérico quando a tabela cobre a frente.
 - A sessão principal não implementa em paralelo com os subagentes: ela revisa o
   que voltou, integra, roda typecheck/testes e responde.
 - Tarefa trivial (um arquivo, edição óbvia, pergunta direta): faça você mesmo,
