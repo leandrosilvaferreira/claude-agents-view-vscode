@@ -8,10 +8,15 @@ metadata:
 Claude Code has **four** dispatch mechanisms writing to `<sessionId>/subagents/`, and they
 do NOT share a launch shape. (4, CLI 2.1.288+): the MODEL invoking the `Skill` tool on a
 `context: fork` skill — only the `tool_result` tells it forked: `toolUseResult {status:"forked",
-background:true, agentId, commandName}` (an inline skill gets `{success, commandName}` only).
-Completion is a `<task-notification>` that always carries `<task-id>` (agentId) and usually
-`<tool-use-id>` (the Skill id; 2/11 real first completions had `<task-id>` only); sidecar has no
-`toolUseId`. Detected by `detectForkedSkillResult` (forkedSkillDetector.ts).
+agentId, commandName}` (an inline skill gets `{success, commandName}` only). Two timings.
+`background:true` (2.1.288–289 captures): an ACK at launch; completion is a `<task-notification>`
+that always carries `<task-id>` (agentId) and usually `<tool-use-id>` (the Skill id; 2/11 real
+first completions had `<task-id>` only); those sidecars have no `toolUseId`. No `background` key
+(seen since 2.1.325; 13/13 real on 2.1.353–354): **synchronous** — the result lands when the fork
+ends and IS the completion. Until then only the unanswered `Skill` call and the sidecar show it: an
+IDE session's `meta.json` has that call's `toolUseId` from launch (2.1.353+); a 2.1.325 session and
+a headless `claude -p` run write none, so their fork appears only at the result. Detected by `detectForkedSkillResult` + `noteSkillCalls`
+(forkedSkillDetector.ts), listed while running by `adoptRunningSkillForks` (carriedOverSubagents.ts).
 
 1. **Classic `Agent` tool** — a `tool_use` block; sidecar has `toolUseId`. The only one
    `detectClaudeCalls` ever saw.
@@ -50,7 +55,9 @@ no-op line; the whole session showed as `working` with zero subagents and nothin
 hinted why. Cost three rounds of on-disk evidence to pin down.
 
 **How to apply:** before touching subagent detection, ask which of the four mechanisms a log
-came from. Never assume a subagent implies a `tool_use`. Gate any new
+came from. Never assume a subagent implies a `tool_use`. Look at a fork's mid-run files in an
+IDE session: a headless probe's sidecar lacks `toolUseId` and wrongly suggests there is nothing to
+join on. Gate any new
 `<forked-skill-launch>` reading on `type === 'system'` + the **top-level** `content` string —
 agent reports paste that tag verbatim into message text, and reading it via `getEntryText`
 fabricates phantom subagents (this exact false-positive was caught live during the

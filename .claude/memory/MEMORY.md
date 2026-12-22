@@ -18,7 +18,7 @@
 
 - [CLI binary holds transcript writers](reference-claude-cli-binary-has-transcript-writers.md) — `~/.local/share/claude/versions/<v>`; grep it to decode a new entry subtype (e.g. `agents_killed`).
 
-- [Subagent transcript layout on disk](reference-transcript-subagent-layout.md) — subagents live in `<session-id>/subagents/agent-*.jsonl`; `scanClaudeSubSessions` looks in a `sessions/` dir that never exists; native worktree-entry leaves a same-id stub that can collide (fixed via `upsertIfMoreRelevant`); worktree-dir sidecar loss after cwd reverts to base — fixed on `fix/subagent-visibility-gaps`.
+- [Subagent transcript layout on disk](reference-transcript-subagent-layout.md) — subagents live in `<session-id>/subagents/agent-*.jsonl`; `scanClaudeSubSessions` looks in a `sessions/` dir that never exists; `EnterWorktree` RENAMES transcript + `subagents/` to the worktree's dir, exit moves them back; ids go through `registerSession`.
 
 - [Enrichment runs on parse, nesting on the tick](architecture-enrichment-runs-only-on-parse-not-tick.md) — `enrichSubagentMetadata` (fills `agentId`) only ran when the parent transcript grew, leaving grandchildren unattached for a subagent's whole live run — fixed on `fix/subagent-visibility-gaps`.
 

@@ -51,11 +51,12 @@ export function encodeProjectDir(projectPath: string): string {
 }
 
 /**
- * A session that entered a git worktree keeps its MAIN transcript in the base project's
- * ~/.claude/projects/<encoded-base> directory, while its subagent sidecars land under the
- * WORKTREE's own encoded directory (subagents run with the worktree as their real cwd, unlike
- * the parent transcript's fixed location). So sidecars must be looked up in BOTH: the directory
- * the main transcript itself lives in (from session.logFilePath), and EVERY directory
+ * Where a worktree session's sidecars are depends on the CLI. Older releases keep the MAIN transcript in the
+ * base project's ~/.claude/projects/<encoded-base> directory, while its subagent sidecars land under the
+ * WORKTREE's own encoded directory (subagents run with the worktree as their real cwd, unlike the parent
+ * transcript's fixed location). From 2.1.352 on, the transcript and its `subagents/` directory are renamed
+ * into the worktree's project directory, and move back on exit. So sidecars must be looked up in BOTH: the
+ * directory the main transcript itself lives in (from session.logFilePath), and EVERY directory
  * session.projectPath has ever encoded to over the session's life (session.knownProjectDirs) —
  * not just the current one. `projectPath` alone only ever reflects the LATEST cwd seen, and a
  * session that enters a worktree, dispatches subagents there, then leaves it again has
@@ -162,7 +163,10 @@ function readSidecarsInDirCached(subagentsDir: string): SidecarMetadata[] {
       metas.push(meta);
     }
   }
-  sidecarDirCache.set(subagentsDir, { fileNames, metas });
+  // A sidecar caught half-written does not parse: cache only a complete listing, so the next read retries.
+  if (metas.length === fileNames.length) {
+    sidecarDirCache.set(subagentsDir, { fileNames, metas });
+  }
   return metas;
 }
 

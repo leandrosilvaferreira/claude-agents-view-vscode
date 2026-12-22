@@ -18,7 +18,7 @@ export interface LogEntry {
           text?: string;
           id?: string;
           name?: string;
-          input?: { task?: string; Task?: string; name?: string; model?: string; description?: string };
+          input?: { task?: string; Task?: string; name?: string; model?: string; description?: string; skill?: string };
           tool_use_id?: string;
         }>
       | string;
@@ -30,10 +30,12 @@ export interface LogEntry {
   apiError?: string;
   isApiErrorMessage?: boolean;
   // Present on a tool_result entry. For a backgrounded Agent it carries status 'async_launched'; for a
-  // model-invoked Skill that forked into a background subagent, status 'forked' + agentId (an inline
-  // Skill call carries `commandName` alone, no status). `commandName` is the skill's name.
+  // model-invoked Skill that forked into a subagent, status 'forked' + agentId (an inline Skill call
+  // carries `commandName` alone, no status). `commandName` is the skill's name. `background: true`
+  // says the fork is still running; without it the result is its completion.
   toolUseResult?: {
     status?: string;
+    background?: boolean;
     isAsync?: boolean;
     agentId?: string;
     resolvedModel?: string;

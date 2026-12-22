@@ -8,6 +8,7 @@ import {
   isSidecarMarkedStopped,
   readAllSidecars,
 } from './sidecarReader';
+import { skillForkLabel } from './forkedSkillDetector';
 import { IDLE_CEILING } from './sessionActivity';
 import { lastLineTime, mtimeOf } from './transcriptTail';
 import { logDebug } from './logger';
@@ -20,6 +21,8 @@ import { logDebug } from './logger';
  * in the old session's directory, none of the old lines) and its completion notice lands in the new
  * transcript. That transcript has no launch line for it, so the parser lists nothing and the running
  * agent is invisible (real: CLI 2.1.346). Its sidecar is the only trace.
+ *
+ * adoptRunningSkillForks lists, from its sidecar too, a forked skill still running inside its `Skill` call.
  */
 
 type CarriedOverSidecar = SidecarMetadata & { agentId: string; toolUseId: string };
@@ -61,16 +64,49 @@ export function adoptCarriedOverSubagents(session: Session): void {
   for (const meta of readAllSidecars(dirs, session.id)) {
     if (!isUnlaunched(meta, known) || !wasMovedHere(meta, dirs, session.id)) continue;
     const sub = previous.get(meta.agentId) ?? toSubAgent(meta);
-    // The parser flags at the snapshot only what was listed then; this flags one adopted later. The
-    // flag is what keeps its own agents stopped (nestedSubagents.ts). A `false` set by a re-wake or
-    // a resume stands.
-    if (session.shutdownRecorded === true) sub.endedWithSession ??= true;
-    sub.status = carriedOverStatus(session, meta.sidecarPath, sub);
+    refreshListedRow(session, meta.sidecarPath, sub);
     adopted.push(sub);
   }
   // Carried-over agents go first: they predate every launch here, and name lookups
   // (findSubagentEntryByTarget) treat the last match as the newest.
   session.subagents = [...adopted, ...launched];
+}
+
+/**
+ * Lists a forked skill while it runs. Its launch is a plain `Skill` tool_use, the same as an inline skill's,
+ * and a synchronous fork's result saying it forked arrives only when it ends (seen since CLI 2.1.325), so a
+ * sidecar naming an unanswered call is the only sign of it. The row's id is that call's id, so the result
+ * completes this row. A shutdown snapshot closes the open calls, so a cold parse does not list a fork that
+ * died with its process. Claude Code only.
+ *
+ * KNOWN LIMIT: the sidecar of a headless run (probe, CLI 2.1.354) or of an older CLI (2.1.325) carries no
+ * `toolUseId`, so such a fork shows only once the result lands.
+ */
+export function adoptRunningSkillForks(session: Session): void {
+  const calls = session.unansweredSkillCalls;
+  if (session.type !== 'claude-code' || !calls?.size) {
+    return;
+  }
+  for (const meta of readAllSidecars(candidateMetadataDirs(session), session.id)) {
+    const id = meta.toolUseId;
+    const skill = id ? calls.get(id) : undefined;
+    if (!id || skill === undefined || meta.parentAgentId) continue;
+    let sub = session.subagents.find((s) => s.id === id || s.launchId === id);
+    if (!sub) {
+      sub = { id, ...skillForkLabel(skill), agentId: meta.agentId, model: meta.model, status: 'working' };
+      session.subagents = [...session.subagents, sub];
+    }
+    refreshListedRow(session, meta.sidecarPath, sub);
+  }
+}
+
+/** Updates the state of a row listed from a sidecar. */
+function refreshListedRow(session: Session, sidecarPath: string, sub: SubAgent): void {
+  // The parser flags at the snapshot only what was listed then; this flags one adopted later. The
+  // flag is what keeps its own agents stopped (nestedSubagents.ts). A `false` set by a re-wake or
+  // a resume stands.
+  if (session.shutdownRecorded === true) sub.endedWithSession ??= true;
+  sub.status = listedStatus(session, sidecarPath, sub);
 }
 
 /** LogParser's state for one transcript. */
@@ -161,7 +197,7 @@ function toSubAgent(meta: CarriedOverSidecar): SubAgent {
     agentId: meta.agentId,
     name: meta.name || meta.agentType || 'Agent',
     task: meta.description || 'Delegate task',
-    status: 'stopped', // carriedOverStatus decides, on this same call
+    status: 'stopped', // listedStatus decides, on this same call
     model: meta.model,
     isBackground: true,
     carriedOver: true,
@@ -170,7 +206,7 @@ function toSubAgent(meta: CarriedOverSidecar): SubAgent {
 
 /** Stopped as soon as something says so (the shutdown snapshot until a re-wake or a resume
  * overrides it); otherwise working only while its transcript keeps a recent line. */
-function carriedOverStatus(session: Session, sidecarPath: string, sub: SubAgent): SubAgent['status'] {
+function listedStatus(session: Session, sidecarPath: string, sub: SubAgent): SubAgent['status'] {
   const endedWithSession = session.shutdownRecorded === true && sub.endedWithSession !== false;
   if (endedWithSession || isSidecarMarkedStopped(sidecarPath)) return 'stopped';
   // The parser has heard of it in this transcript since (completion notice, kill, SendMessage

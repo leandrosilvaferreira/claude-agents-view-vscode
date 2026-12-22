@@ -179,6 +179,18 @@ describe('sidecarReader', () => {
       expect(sidecars).toHaveLength(2);
     });
 
+    it('reads a sidecar again after catching it half-written, though the file names did not change', () => {
+      const subagentsDir = path.join(claudeProjectsDir, baseDirName, sessionId, 'subagents');
+      fs.mkdirSync(subagentsDir, { recursive: true });
+      fs.writeFileSync(path.join(subagentsDir, 'agent-a1.meta.json'), '{"toolUseId":"toolu_1"');
+      const dirs = [path.join(claudeProjectsDir, baseDirName)];
+      expect(readAllSidecars(dirs, sessionId)).toEqual([]);
+
+      writeSidecar(baseDirName, 'a1', { toolUseId: 'toolu_1' });
+
+      expect(readAllSidecars(dirs, sessionId).map((meta) => meta.toolUseId)).toEqual(['toolu_1']);
+    });
+
     it('returns an empty array when no candidate directory has a subagents folder', () => {
       const sidecars = readAllSidecars([path.join(claudeProjectsDir, baseDirName)], sessionId);
 

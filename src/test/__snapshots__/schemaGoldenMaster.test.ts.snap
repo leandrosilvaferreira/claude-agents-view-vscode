@@ -421,6 +421,24 @@ exports[`Schema golden master (schema-corpus fixtures) > file-history-snapshot: 
 
 exports[`Schema golden master (schema-corpus fixtures) > file-history-snapshot: detectSubagents() runs against every sample line without throwing 1`] = `[]`;
 
+exports[`Schema golden master (schema-corpus fixtures) > fork-context-ref: LogParser.parse() produces a stable session shape 1`] = `
+{
+  "gitBranch": "unknown",
+  "id": "fork-context-ref",
+  "lastInteractionTime": "<timestamp-normalized-for-determinism>",
+  "logFilePath": "<fixture-path-normalized-for-portability>",
+  "nameFromPrompt": false,
+  "projectHash": "fork-context-ref.jsonl",
+  "projectName": "fork-context-ref.jsonl",
+  "projectPath": "fork-context-ref.jsonl",
+  "status": "stopped",
+  "subagents": [],
+  "type": "claude-code",
+}
+`;
+
+exports[`Schema golden master (schema-corpus fixtures) > fork-context-ref: detectSubagents() runs against every sample line without throwing 1`] = `[]`;
+
 exports[`Schema golden master (schema-corpus fixtures) > frame-link: LogParser.parse() produces a stable session shape 1`] = `
 {
   "gitBranch": "unknown",
@@ -655,22 +673,22 @@ exports[`Schema golden master (schema-corpus fixtures) > system-away_summary: de
 
 exports[`Schema golden master (schema-corpus fixtures) > system-compact_boundary: LogParser.parse() produces a stable session shape 1`] = `
 {
-  "claudeVersion": "Sample text 63",
-  "entrypoint": "Sample text 60",
-  "gitBranch": "Sample text 64",
+  "claudeVersion": "Sample text 43",
+  "entrypoint": "Sample text 40",
+  "gitBranch": "Sample text 44",
   "id": "system-compact_boundary",
   "isSidechain": true,
   "knownProjectDirs": [
     "Sample-text-40",
+    "Sample-text-43",
     "Sample-text-41",
-    "Sample-text-61",
   ],
   "lastInteractionTime": "<timestamp-normalized-for-determinism>",
   "logFilePath": "<fixture-path-normalized-for-portability>",
   "nameFromPrompt": false,
   "projectHash": "system-compact_boundary.jsonl",
-  "projectName": "Sample text 61",
-  "projectPath": "Sample text 61",
+  "projectName": "Sample text 41",
+  "projectPath": "Sample text 41",
   "status": "stopped",
   "subagents": [],
   "type": "claude-code",
@@ -681,19 +699,20 @@ exports[`Schema golden master (schema-corpus fixtures) > system-compact_boundary
 
 exports[`Schema golden master (schema-corpus fixtures) > system-informational: LogParser.parse() produces a stable session shape 1`] = `
 {
-  "claudeVersion": "Sample text 10",
-  "entrypoint": "Sample text 7",
-  "gitBranch": "Sample text 11",
+  "claudeVersion": "Sample text 11",
+  "entrypoint": "Sample text 8",
+  "gitBranch": "Sample text 12",
   "id": "system-informational",
   "knownProjectDirs": [
     "Sample-text-8",
+    "Sample-text-9",
   ],
   "lastInteractionTime": "<timestamp-normalized-for-determinism>",
   "logFilePath": "<fixture-path-normalized-for-portability>",
   "nameFromPrompt": false,
   "projectHash": "system-informational.jsonl",
-  "projectName": "Sample text 8",
-  "projectPath": "Sample text 8",
+  "projectName": "Sample text 9",
+  "projectPath": "Sample text 9",
   "status": "stopped",
   "subagents": [],
   "type": "claude-code",
@@ -817,6 +836,29 @@ exports[`Schema golden master (schema-corpus fixtures) > system-turn_duration: L
 `;
 
 exports[`Schema golden master (schema-corpus fixtures) > system-turn_duration: detectSubagents() runs against every sample line without throwing 1`] = `[]`;
+
+exports[`Schema golden master (schema-corpus fixtures) > system-voice_call_talk: LogParser.parse() produces a stable session shape 1`] = `
+{
+  "claudeVersion": "Sample text 10",
+  "entrypoint": "Sample text 7",
+  "gitBranch": "Sample text 11",
+  "id": "system-voice_call_talk",
+  "knownProjectDirs": [
+    "Sample-text-8",
+  ],
+  "lastInteractionTime": "<timestamp-normalized-for-determinism>",
+  "logFilePath": "<fixture-path-normalized-for-portability>",
+  "nameFromPrompt": false,
+  "projectHash": "system-voice_call_talk.jsonl",
+  "projectName": "Sample text 8",
+  "projectPath": "Sample text 8",
+  "status": "stopped",
+  "subagents": [],
+  "type": "claude-code",
+}
+`;
+
+exports[`Schema golden master (schema-corpus fixtures) > system-voice_call_talk: detectSubagents() runs against every sample line without throwing 1`] = `[]`;
 
 exports[`Schema golden master (schema-corpus fixtures) > tools-used: LogParser.parse() produces a stable session shape 1`] = `
 {

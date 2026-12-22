@@ -6,7 +6,7 @@ import type { LogEntry } from './transcriptEntry';
  * caller) to keep that file inside this repo's 350-line budget. A launch's tool_result comes back
  * almost at once and is NOT the agent finishing: an async-launch ACK (`async_launched`), an
  * in-process teammate's spawn ACK (`teammate_spawned`), a model-invoked forked skill's ACK
- * (`forked`) and SendMessage's own acks must never be read as completions. This file collects those
+ * (`forked` with `background: true`) and SendMessage's own acks must never be read as completions. This file collects those
  * ACK predicates plus what a launch's tool_result records about the subagent (the agentId Claude
  * Code assigned, whether it runs backgrounded). Nothing here stops a subagent.
  */
@@ -84,8 +84,13 @@ function isAsyncLaunchAck(json: LogEntry): boolean {
   // subagent's completion and stopped it on the spot (forkedSkillDetector.ts's detectForkedSkillResult
   // is what creates it). Its real completion is the <task-notification>. An INLINE Skill call gets
   // {success, commandName} with no `status` at all, so it is no ACK and never a subagent.
-  const status = json.toolUseResult?.status;
-  return status === 'async_launched' || status === 'teammate_spawned' || status === 'forked';
+  // Only `background: true` makes a `forked` result an ACK: a fork also runs synchronously (seen since
+  // 2.1.325), its result (no `background` key) lands when it ends and no notification follows.
+  const result = json.toolUseResult;
+  if (result?.status === 'forked') {
+    return result.background === true;
+  }
+  return result?.status === 'async_launched' || result?.status === 'teammate_spawned';
 }
 
 function isSendMessageAck(json: LogEntry): boolean {

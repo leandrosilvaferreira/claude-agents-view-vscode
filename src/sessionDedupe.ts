@@ -1,3 +1,4 @@
+import * as fs from 'fs';
 import * as path from 'path';
 import { Session, SubAgent } from './types';
 
@@ -159,4 +160,16 @@ export function upsertIfMoreRelevant(map: Map<string, Session>, key: string, can
   if (!isMoreRelevant(existing, candidate) && candidate.logFilePath > existing.logFilePath) {
     map.set(key, candidate);
   }
+}
+
+/** upsertIfMoreRelevant keyed by session id, except that a transcript gone from disk never takes or
+ * holds the slot. EnterWorktree renames the transcript: the old parse still reads 'working' while the
+ * new one, not yet classified, reads 'stopped', and parsing the old path yields an empty session. */
+export function registerSession(sessions: Map<string, Session>, session: Session): void {
+  if (!fs.existsSync(session.logFilePath)) return;
+  const existing = sessions.get(session.id);
+  if (existing && existing.logFilePath !== session.logFilePath && !fs.existsSync(existing.logFilePath)) {
+    sessions.delete(session.id);
+  }
+  upsertIfMoreRelevant(sessions, session.id, session);
 }

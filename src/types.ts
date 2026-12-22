@@ -7,7 +7,8 @@ export interface SubAgent {
   launchId?: string; // Original launch tool_use id, preserved when a SendMessage resume re-keys `id` (subagentDetector.ts) so subagentMetadata's sidecar join keeps matching
   agentId?: string; // Raw agentId from the sidecar filename (agent-<id>.meta.json) — the other form SendMessage's `to` may target when launch set no `name` (subagentMetadata.ts)
   // True once this subagent is confirmed to be running in the background: its ACK carried
-  // `status: 'async_launched'`/`'teammate_spawned'`/`'forked'` (a model-invoked forked Skill), it launched
+  // `status: 'async_launched'`/`'teammate_spawned'`, or `'forked'` with `background: true` (a model-invoked
+  // forked Skill), it launched
   // via a `<forked-skill-launch>` (all always run in the background), or it was RESUMED via SendMessage
   // (subagentDetector.ts's reactivateSubagent — Claude Code always resumes a finished subagent in
   // the background, even one originally launched synchronously). Undefined only for a synchronous
@@ -82,4 +83,7 @@ export interface Session {
   worktreeName?: string; // Bare git-worktree name from the last `type:"worktree-state"` entry seen — lets
   // nameExtractor.extractRenamedTitle recognize Claude Code's own auto-stamped `custom-title` (set to this
   // same name on worktree entry) instead of trusting it as a real user rename.
+  // `Skill` tool_use ids with no tool_result yet, to skill name (forkedSkillDetector.ts): a forked skill
+  // runs inside such a call. Emptied at the shutdown snapshot.
+  unansweredSkillCalls?: Map<string, string>;
 }

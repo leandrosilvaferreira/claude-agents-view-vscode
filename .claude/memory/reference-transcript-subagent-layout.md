@@ -35,14 +35,16 @@ Real on-disk layout under `~/.claude/projects/<encoded-project>/`:
   [[architecture-subagent-dispatch-mechanisms]].
 - Background agents launched by `/security-review` and similar: their own
   top-level `<uuid>.jsonl` with `entrypoint: sdk-py`.
-- A session that enters a git worktree leaves its main transcript in the **base**
-  project directory while its subagent transcripts land in the **worktree's**
-  project directory.
-- Claude Code's _native_ worktree-entry (`type: 'relocated'` / `type:
-'worktree-state'` entries) is different: it relocates the **entire** transcript
-  under the worktree's project dir and leaves a same-filename **stub** in the base
-  dir (observed: one `custom-title` line, ~138 bytes, vs. 4.25 MB real). Both files
-  produce the identical bare `session.id` (`logParser.ts` keys on basename only).
+- **Entering a worktree MOVES the session** (measured 2026-12-21, 2.1.352-2.1.354: 53 of 53
+  `EnterWorktree` sessions). The transcript is renamed to
+  `<base>--claude-worktrees-<name>/<id>.jsonl` and `<id>/subagents/` moves with it; agents
+  already running keep writing beside the new path. `ExitWorktree` (`keep` or `remove`) moves
+  everything back, and re-entry moves it again. Nothing stays at the old path, so the old
+  parse must lose the slot: `registerSession`. Each move appends `relocated` and
+  `worktree-state` lines.
+- Older CLIs differ: up to 2.1.351 some sessions never moved, and some left a same-id one-line
+  **stub** in the other directory (last seen on 2.1.331). Both files then yield the same bare
+  `session.id` (`logParser.ts` keys on basename only).
 
 **Why:** `sessionScanner.scanClaudeSubSessions` looks for `<project>/sessions/*.jsonl`,
 a path that does not exist in any observed install — so `<id>/subagents/*.jsonl` is
@@ -83,8 +85,8 @@ now searches all of them, base dir first. Companion timing gap:
 **How to apply:** before changing scanning or nesting, check this layout against a
 real install rather than the code's assumption. Relevant to `sessionScanner`,
 `sessionAssembly` and `sessionDedupe.findParentSession`. Any new code path that
-writes a session into an id-keyed map must go through `upsertIfMoreRelevant`, or the
-stub-collision bug reopens. The worktree-dir-loss fix above accumulates every
+writes a session into an id-keyed map must go through `registerSession` (which wraps
+`upsertIfMoreRelevant`), or the moved-session and stub-collision bugs reopen. The worktree-dir-loss fix above accumulates every
 `projectPath` a session has ever encoded to (`knownProjectDirs`) rather than just the
 latest one — never regress `setProjectPath` to a single-value assignment, or this bug
 reopens too. See [[architecture-transcript-bookkeeping-entries]].
