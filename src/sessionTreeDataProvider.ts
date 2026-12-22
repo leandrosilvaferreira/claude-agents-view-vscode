@@ -7,7 +7,7 @@ import { LogFileRef, isClaudeSessionFile, scanSessionFiles } from './sessionScan
 import { logDebug } from './logger';
 import { canonicalJoin } from './fsPath';
 import { assembleVisibleSessions } from './sessionAssembly';
-import { upsertIfMoreRelevant } from './sessionDedupe';
+import { registerSession } from './sessionDedupe';
 import {
   BrandTreeItem,
   MessageTreeItem,
@@ -282,7 +282,7 @@ export class SessionTreeDataProvider implements vscode.TreeDataProvider<TreeItem
         // working or finishing; it just must not register as a session of its own.
         if (type !== CLAUDE_CODE_BRAND || isClaudeSessionFile(this.claudeProjectsPath, filePath)) {
           const session = this.logParser.parse(filePath, type);
-          upsertIfMoreRelevant(this.sessions, session.id, session);
+          registerSession(this.sessions, session);
         }
       } catch (err) {
         logDebug(`SessionTreeDataProvider: flushFileChanges() failed for ${filePath}: ${String(err)}`);
@@ -305,7 +305,7 @@ export class SessionTreeDataProvider implements vscode.TreeDataProvider<TreeItem
     for (const file of files) {
       try {
         const session = this.logParser.parse(file.path, file.type);
-        upsertIfMoreRelevant(this.sessions, session.id, session);
+        registerSession(this.sessions, session);
       } catch (err) {
         logDebug(`SessionTreeDataProvider: Failed to parse file ${file.path}: ${String(err)}`);
       }

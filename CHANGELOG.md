@@ -4,6 +4,17 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.5] - 2026-12-22
+
+### Fixed
+
+- A session that enters a git worktree keeps showing its subagents. Claude Code moves the session's transcript to the worktree's own project folder, but the tree held on to what it had read from the old location: no new subagents, the old branch name and a "working" status, for up to 30 minutes.
+- A skill that Claude runs as a fork (such as code-review) is now listed while it runs, and moves to **Completed Agents** when it finishes. Recent Claude Code versions report such a fork only once it has ended, which can take from a couple of minutes to over 45, so it was missing for the whole run and then stayed under **Working Agents** until the session was closed. In headless sessions (`claude -p`) and in some older Claude Code versions it still appears only when it finishes, because Claude Code does not record there which call launched it.
+
+### Changed
+
+- Validated against Claude Code 2.1.354 (the previous pin was 2.1.353), so the "unvalidated Claude Code version" warning no longer appears for it. See the [validation notes](docs/claude-code-2.1.354-validation.md).
+
 ## [0.6.4] - 2026-12-19
 
 ### Fixed
